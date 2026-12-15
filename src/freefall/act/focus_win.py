@@ -37,6 +37,23 @@ def restore(hwnd: int, timeout_s: float = 0.5, settle_s: float = 0.1) -> bool:
         finally:
             if attached:
                 user32.AttachThreadInput(me, fg_thread, False)
+    if _wait_front(hwnd, timeout_s, settle_s):
+        return True
+    # Last resort, as AutoHotkey and pywinauto do: a tap of Alt lifts the
+    # foreground lock for the next SetForegroundWindow.
+    # Tagged like all Freefall input, so the input monitor does not take it
+    # for the user taking over.
+    from .._win32 import OUR_TAG
+
+    VK_MENU, KEYEVENTF_KEYUP = 0x12, 0x2
+    user32.keybd_event(VK_MENU, 0, 0, OUR_TAG)
+    user32.keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, OUR_TAG)
+    user32.SetForegroundWindow(hwnd)
+    return _wait_front(hwnd, timeout_s, settle_s)
+
+
+def _wait_front(hwnd: int, timeout_s: float, settle_s: float) -> bool:
+    user32 = ctypes.windll.user32
     end = time.monotonic() + timeout_s
     while time.monotonic() < end:
         if user32.GetForegroundWindow() == hwnd:

@@ -220,7 +220,15 @@ def open_name(name: str) -> str | None:
         if hwnd:
             from . import focus_win
 
-            focus_win.restore(hwnd)
+            ok = focus_win.restore(hwnd)
+            front = _foreground()
+            print(f"open {name!r}: already running, window {hwnd:#x} brought forward={ok} "
+                  f"(front now {front:#x})", flush=True)
+            if not ok:
+                return (f"{name} is running but Windows kept it in the background; click its icon in the "
+                        "taskbar to bring it to the front")
+        else:
+            print(f"open {name!r}: launched, no new window came up and no running window was found", flush=True)
     return None
 
 

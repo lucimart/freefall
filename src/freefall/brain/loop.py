@@ -119,6 +119,23 @@ class Printer:
         self.out.flush()
 
 
+_TOGGLE_KEYS = {"playpause", "mute", "nexttrack", "previoustrack"}
+
+
+def _repeat_key(cmd) -> str | None:
+    """Commands that never help when repeated in one run: the same text typed,
+    the same app opened, a media key that toggles."""
+    if cmd.verb == "type":
+        return f"type {cmd.args.get('text', '')!r}"
+    if cmd.verb == "open":
+        return f"open {cmd.args.get('text', '')!r}"
+    if cmd.verb == "press":
+        keys = cmd.args.get("keys") or []
+        if len(keys) == 1 and keys[0] in _TOGGLE_KEYS:
+            return f"press {keys[0]}"
+    return None
+
+
 DUMP_KEEP_RUNS = 20
 
 
@@ -393,9 +410,9 @@ class Brain:
                 if assessment is not None:
                     assessment.cancel()
                 return
-        if cmd.verb == "type":
-            text = cmd.args.get("text", "")
-            self._typed[text] = self._typed.get(text, 0) + 1
+        key = _repeat_key(cmd)
+        if key:
+            self._typed[key] = self._typed.get(key, 0) + 1
         self._turn_verbs.add(cmd.verb)
         if self.refuses(cmd):
             self._refuse(cmd, timing, assessment)
@@ -753,16 +770,23 @@ class Brain:
             input_tokens=getattr(pt, "input_tokens", None),
             output_tokens=getattr(pt, "output_tokens", None),
         )
-        for text, n in self._typed.items():
-            if n >= 2 and text not in self._repeat_warned:
+        for key, n in self._typed.items():
+            if n >= 2 and key not in self._repeat_warned:
                 # Seen live: the same search typed 6 turns in a row while the
-                # results never got looked at.
-                self._repeat_warned.add(text)
-                self.feedback.append(
-                    f"You have typed {text!r} {n} times this run. Typing it again will not change anything: "
-                    "read the screenshot (the result may already be there, or still loading: wait), act on what "
-                    "you see, or use say to tell the user what blocks you."
-                )
+                # results never got looked at; playpause pressed every turn,
+                # which plays the video again each second time.
+                self._repeat_warned.add(key)
+                if key.startswith("press "):
+                    why = (f"{key} toggles: each press undoes the one before, so it already did its job the "
+                           "first time. Do not press it again.")
+                elif key.startswith("open "):
+                    why = ("If the app is not in front, click its icon in the taskbar instead of opening "
+                           "it again, or use say to tell the user what blocks you.")
+                else:
+                    why = ("Typing it again will not change anything: read the screenshot (the result may "
+                           "already be there, or still loading: wait), act on what you see, or use say to "
+                           "tell the user what blocks you.")
+                self.feedback.append(f"You have run {key} {n} times this run. {why}")
         if n_cmds == 0:
             self.feedback.append("Your last reply had no valid command lines. Reply with commands only.")
             if parser.prose:

@@ -66,8 +66,8 @@ def test_typing_the_same_text_twice_tells_the_planner_to_look_instead():
     brain, provider, _, _ = make(script, decider=FakeDecider({"risk": 0, "step_done": 0.1}), max_turns=3)
     asyncio.run(brain.run("busca 101 dalmatas"))
     contexts = [c["messages"][1].content for c in provider.calls]
-    assert "typed '101 dalmatians'" not in contexts[1]
-    assert "typed '101 dalmatians' 2 times" in contexts[2]
+    assert "type '101 dalmatians'" not in contexts[1].split("Confirmed commands")[0] and "times this run" not in contexts[1]
+    assert "You have run type '101 dalmatians' 2 times" in contexts[2]
 
 def test_history_survives_a_restart_but_not_a_long_break(tmp_path):
     from freefall.tray.app import HISTORY_MAX_AGE_S, load_history, save_history
@@ -152,3 +152,13 @@ def test_a_run_can_press_a_media_key_end_to_end(monkeypatch):
     result = asyncio.run(brain.run("pausa el video"))
     assert result.status == "done", result.error
     assert [e.describe() for e in backend.posted if e.key == "playpause"] == ["key_down(playpause)", "key_up(playpause)"]
+
+def test_a_repeated_media_key_is_flagged_as_undoing_itself(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    brain, provider, _, _ = make('press playpause\nopen "Stremio"\n',
+                                 decider=FakeDecider({"risk": 0, "step_done": 0.1}), max_turns=3)
+    monkeypatch.setattr("freefall.act.executor.open_name", lambda name: None)
+    asyncio.run(brain.run("pausa y abre stremio"))
+    ctx = provider.calls[2]["messages"][1].content
+    assert "press playpause toggles" in ctx and "Do not press it again" in ctx
+    assert "open 'Stremio' 2 times" in ctx and "taskbar" in ctx
