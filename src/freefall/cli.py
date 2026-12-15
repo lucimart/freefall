@@ -544,6 +544,7 @@ async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confir
         provider=provider, decider=decider, ring=ring, executor=executor, gate=gate, clock=clock,
         telemetry=tele, tasks=tasks, killswitch=killswitch, printer=out, cursor=cursor_position,
         ax_chain=None if sys.platform == "win32" else element_chain,
+        front=_front_reader() if sys.platform == "win32" else None,
         config=BrainConfig(max_turns=cfg.max_turns, max_seconds=cfg.max_seconds, max_tokens=cfg.max_tokens,
                            frames_per_turn=cfg.frames_per_turn, app_response_timeout_s=cfg.app_response_timeout_s,
                            coordinate_space=cfg.coordinate_space,
@@ -723,6 +724,15 @@ async def _narrate(cfg, result, task_text, said, history, frame, out) -> str | N
         await aclose_all()
     out(f"narrator ({(time.perf_counter() - t0) * 1000:.0f} ms): {reply!r}")
     return reply
+
+
+def _front_reader():
+    """front(with_focus) for the brain: the window in front and its focused
+    control. FREEFALL_UIA_FOCUS=0 skips UI Automation (window only)."""
+    from .act import front_win
+
+    use_focus = os.environ.get("FREEFALL_UIA_FOCUS", "1") != "0"
+    return lambda with_focus=True: front_win.front_info(with_focus=with_focus and use_focus)
 
 
 def _failure_line(result, spanish: bool) -> str | None:

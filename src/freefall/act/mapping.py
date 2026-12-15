@@ -43,5 +43,18 @@ class Mapping:
             return None
         return int(lx * self.shot_w / self.width_pt), int(ly * self.shot_h / self.height_pt)
 
+    def rect_to_shot(self, left: float, top: float, right: float, bottom: float) -> tuple[int, int, int, int] | None:
+        """The part of a global rectangle on this display, in screenshot
+        pixels (x1, y1, x2, y2), or None when none of it is on this display."""
+        l, t = max(left, self.origin_x), max(top, self.origin_y)
+        r = min(right, self.origin_x + self.width_pt - 0.01)
+        b = min(bottom, self.origin_y + self.height_pt - 0.01)
+        if r <= l or b <= t:
+            return None
+        p1, p2 = self.to_shot(l, t), self.to_shot(r, b)
+        if p1 is None or p2 is None:
+            return None
+        return (*p1, *p2)
+
     def scale_delta(self, dx: float, dy: float) -> tuple[float, float]:
         return dx * self.width_pt / self.shot_w, dy * self.height_pt / self.shot_h

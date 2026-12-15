@@ -120,6 +120,18 @@ class Printer:
 
 
 _TOGGLE_KEYS = {"playpause", "mute", "nexttrack", "previoustrack"}
+FRONT_TIMEOUT_S = 0.4
+# Keys that can put another app or window in front (normalized names).
+_SWITCH_KEYS = {"cmd", "rightcmd", "option", "rightoption", "tab", "return", "enter", "escape"}
+_GLOBAL_KEYS = _TOGGLE_KEYS | {"stopmedia", "volumeup", "volumedown"}
+
+
+def _may_switch(cmd) -> bool:
+    """Could this command change the app in front? Clicks and opens can; so
+    can alt+tab, win, enter (a dialog closes) and escape. Typing cannot."""
+    if cmd.verb == "press":
+        return any(k in _SWITCH_KEYS for k in cmd.args.get("keys") or [])
+    return cmd.verb in {"click", "double", "drag", "open", "point", "focus", "hold", "el_press", "el_focus"}
 
 
 def _repeat_key(cmd) -> str | None:
@@ -205,8 +217,14 @@ class Brain:
         user_idle: Callable[[], float] | None = None,
         pointer=None,
         elements=None,
+        front: Callable[[bool], object] | None = None,
     ):
         self.provider = provider
+        # front(with_focus) -> act.front_win.FrontInfo | None: the window in
+        # front and its focused control (Windows); None = not available here.
+        self.front = front
+        self._turn_front: str | None = None  # app in front when this turn's screenshot was taken
+        self._switched = False  # a command this turn may have changed the app in front
         # Pointer lane for `point "..."` lines; None = not available here.
         self.pointer = pointer
         # Accessibility element tables from the client (elements.ElementStore);
@@ -274,6 +292,53 @@ class Brain:
             if text.strip() != self.task.strip():
                 self.feedback.append(f"The user finished speaking; full request: {text!r}")
                 self.task = text
+
+    async def _front_line(self, frame: Frame) -> str:
+        """The front window and its focused control as a context line ("" =
+        unknown). Also records the app in front for _front_changed."""
+        self._turn_front = None
+        if self.front is None or self.cfg.dry_run:
+            return ""
+        from ..act import front_win
+
+        try:
+            # UI Automation waits on the app's UI thread: a hung app must not stall the turn.
+            info = await asyncio.wait_for(asyncio.to_thread(self.front, True), FRONT_TIMEOUT_S)
+        except Exception:  # timeout included
+            return ""
+        if info is None or front_win.is_own(info.pid):
+            return ""
+        self._turn_front = info.app or None
+        m = Mapping.for_frame(frame)
+
+        def rect_px(*rect):
+            r = m.rect_to_shot(*rect)
+            if r is not None and self.space == "norm1000":
+                w, h = max(1, frame.width), max(1, frame.height)
+                r = (round(r[0] * 1000 / w), round(r[1] * 1000 / h), round(r[2] * 1000 / w), round(r[3] * 1000 / h))
+            return r
+
+        return front_win.describe(info, rect_px if frame.display is not None else None)
+
+    def _front_changed(self, cmd: Command) -> str | None:
+        """Why a keyboard command must not run: the app in front is not the
+        one the screenshot showed, and no command this turn switched apps.
+        Seen live: a list meant for a chat typed into a terminal."""
+        if cmd.verb not in ("type", "press") or self.cfg.dry_run or self.front is None:
+            return None
+        if self._switched or not self._turn_front:
+            return None
+        if cmd.verb == "press" and set(cmd.args.get("keys") or []) <= _GLOBAL_KEYS:
+            return None  # media and volume keys reach whatever is playing, not the window in front
+        from ..act import front_win
+
+        try:
+            now = self.front(False)
+        except Exception:
+            return None
+        if now is None or not now.app or front_win.is_own(now.pid) or now.app == self._turn_front:
+            return None
+        return f'the app in front changed from "{front_win.clean(self._turn_front, 40)}" to "{front_win.clean(now.app, 40)}" since the screenshot'
 
     def _cursor_px(self, frame: Frame) -> tuple[int, int] | None:
         if not self.cursor or frame.display is None:
@@ -466,6 +531,17 @@ class Brain:
             self.print(f"  DENIED {cmd.raw}: {verdict.reason}")
             self._finish_timing(timing)
             return
+        if why := self._front_changed(cmd):
+            timing.dispatched_t = self.clock.now()
+            timing.extra["error"] = "front_changed"
+            self.confirmed.append(f"{cmd.as_written} (skipped: {why})")
+            self.feedback.append(f"Nothing was sent: {why}. Look at the new screenshot before typing.")
+            self.print(f"skipped {cmd.as_written}: {why}")
+            self._log("front_changed", command=cmd.as_written, reason=why)
+            self._finish_timing(timing)
+            return
+        if _may_switch(cmd):
+            self._switched = True
         res = await self.executor.execute(cmd, frame)
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
         if cmd.verb in MUTATING:
@@ -620,6 +696,7 @@ class Brain:
             if t.app_response_t is not None and t.feedback_t is None and t.extra.get("app_frame_seq", 1 << 30) <= frame.seq:
                 t.feedback_t = request_t
         cursor_px = self._cursor_px(frame)
+        front_line = await self._front_line(frame)
         a = self.tasks.active()
         context = build_context(
             task=self.task,
@@ -633,6 +710,7 @@ class Brain:
             notes=self.tasks.notes(a.id if a else None),
             transcript=self.transcript,
             cursor_px=cursor_px,
+            front=front_line,
             hints=self.hints,
             dry_run=self.cfg.dry_run,
             space=self.space,
@@ -1033,6 +1111,7 @@ class Brain:
             self._turn_mutated = False
             self._inspected = self._showed = self._refused_turn = False
             self._turn_verbs = set()
+            self._switched = False
             turn_task = asyncio.create_task(self._turn(turn))
             if early is not None:
                 try:
