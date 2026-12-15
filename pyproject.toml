@@ -73,6 +73,9 @@ dependencies = [
 voice = ["sounddevice==0.5.6"]
 # Speech-to-text on this machine (`--stt whisper:<size>`), no key; the tray app's default.
 local-stt = ["faster-whisper==1.2.1", "ctranslate2==4.9.3", "onnxruntime==1.32.0"]
+# Spoken replies with local neural voices (`--tts piper`); voices go in
+# %LOCALAPPDATA%/Freefall/voices: python -m piper.download_voices --download-dir <dir> es_ES-davefx-medium
+tts = ["piper-tts==1.9.1", "pathvalidate==3.3.1"]
 # CUDA libraries for local-stt on an NVIDIA GPU (Windows and Linux).
 gpu-stt = [
   "nvidia-cublas-cu12==12.9.2.10; sys_platform != 'darwin'",

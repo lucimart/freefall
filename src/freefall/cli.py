@@ -454,7 +454,7 @@ def cmd_doctor(args) -> int:
 
 
 # ------------------------------------------------------------------------- run
-async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confirm=None) -> int:
+async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confirm=None, speaker=None) -> int:
     """One task. The tray app passes its own overlay (kept open after the run),
     kill switch (so push to talk can stop the run) and confirmation dialog."""
     from .act.backend import make_input_backend
@@ -516,13 +516,21 @@ async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confir
         overlay = make_overlay(enabled=not getattr(args, "no_overlay", False))
     base_confirm = confirm or terminal_confirm
     confirm = base_confirm
+    own_speaker = speaker is None and getattr(args, "tts", None) not in (None, "off")
+    if own_speaker:
+        from .audio.tts import make_speaker
+
+        speaker = make_speaker(args.tts)
+    if speaker is not None:
+        out(f"spoken replies: {speaker.name}")
     if overlay.error:
         out(f"overlay unavailable: {overlay.error}")
     elif not isinstance(overlay, NullOverlay):
         out("overlay on: the companion shows where Freefall acts"
             + ("" if overlay.excluded_from_capture else " (warning: it may appear in screenshots)"))
-        executor = OverlayExecutor(executor, overlay, dry_run=not live)
         confirm = overlay_confirm(base_confirm, overlay, ring.newest)
+    if speaker is not None or not isinstance(overlay, NullOverlay):
+        executor = OverlayExecutor(executor, overlay, dry_run=not live, speaker=speaker)
     gate = SafetyGate(decider, threshold=cfg.risk_threshold, timeout_s=cfg.risk_timeout_s, mode=cfg.risk_check,
                       confirm=confirm, live=live,
                       confirmations=cfg.confirmations and not getattr(args, "no_confirm", False))
@@ -552,6 +560,8 @@ async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confir
 
         def killed() -> None:
             overlay.state("stopped", "Stopped (Esc twice)")
+            if speaker is not None:
+                speaker.stop()
             loop.call_soon_threadsafe(out, "KILL SWITCH: Esc x2, stopping")
 
         monitor = UserInputMonitor(
@@ -614,6 +624,13 @@ async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confir
         await aclose_all()
 
     _overlay_result(overlay, result, close=own_overlay, dry_run=not live)
+    if speaker is not None:
+        # Speak the outcome only when the model did not already say something.
+        if live and not getattr(executor, "spoke", False) and result.status in ("done", "asked") and result.summary:
+            speaker.say(result.summary)
+        if own_speaker:
+            await asyncio.to_thread(speaker.drain, 30.0)  # the CLI exits next: let the reply finish
+            speaker.close()
     if result.status == "unverified":
         out(f"result: unverified after {result.turns} turn(s), {result.commands} command(s); "
             f"model claimed: {result.summary}")
@@ -863,6 +880,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--quiet", action="store_true", help="hide mapped OS events")
     r.add_argument("--no-overlay", action="store_true",
                    help="Windows: hide the on-screen companion that shows where Freefall acts")
+    r.add_argument("--tts", help="speak replies: piper | piper:<voice> | sapi | off (default off)")
     r.set_defaults(func=cmd_run)
 
     t = sub.add_parser("tray", help="Windows: tray app with push to talk (hold Ctrl+Space) and the companion")
@@ -871,6 +889,7 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--decider", help="local | jev | structured:<provider> | ...")
     t.add_argument("--stt", help="speech-to-text, default whisper:large-v3-turbo (local, no key)")
     t.add_argument("--live", action="store_true", help="start in Live mode (switchable from the tray menu)")
+    t.add_argument("--tts", default="piper", help="speak replies: piper (default) | piper:<voice> | sapi | off")
     t.set_defaults(func=cmd_tray)
 
     d = sub.add_parser("doctor", help="check permissions, keys and providers")
@@ -1008,7 +1027,7 @@ def cmd_tray(args) -> int:
     cfg = _config_from_args(args)
     stt = args.stt or "whisper:large-v3-turbo"
     print(f"freefall {__version__} tray, log: {log}", flush=True)
-    app = TrayApp(cfg.provider, cfg.decider, stt, live=bool(args.live))
+    app = TrayApp(cfg.provider, cfg.decider, stt, live=bool(args.live), tts=args.tts)
     try:
         return asyncio.run(app.run())
     except KeyboardInterrupt:

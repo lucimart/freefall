@@ -54,10 +54,12 @@ def label_of(cmd: Command) -> str | None:
 class OverlayExecutor:
     """Executor wrapper. Everything else is passed through to the wrapped executor."""
 
-    def __init__(self, inner, overlay, *, dry_run: bool):
+    def __init__(self, inner, overlay, *, dry_run: bool, speaker=None):
         self._inner = inner
         self.overlay = overlay
         self.dry_run = dry_run
+        self.speaker = speaker
+        self.spoke = False  # a say line was spoken this run
 
     def __getattr__(self, name):
         return getattr(self._inner, name)
@@ -66,6 +68,9 @@ class OverlayExecutor:
         ov = self.overlay
         if cmd.verb == "say":
             ov.say(cmd.args.get("text", ""))
+            if self.speaker is not None and cmd.args.get("text"):
+                self.speaker.say(cmd.args["text"])
+                self.spoke = True
         elif cmd.verb == "done":
             ov.state("done", cmd.args.get("text") or "Done")
         elif cmd.verb in MUTATING:

@@ -120,9 +120,12 @@ def _data_dir() -> Path:
 
 
 class TrayApp:
-    def __init__(self, provider: str, decider: str, stt: str, live: bool = False):
+    def __init__(self, provider: str, decider: str, stt: str, live: bool = False, tts: str | None = "piper"):
         self.provider, self.decider, self.stt_spec = provider, decider, stt
         self.live = live
+        self.tts_spec = tts or "off"
+        self.speak = self.tts_spec != "off"
+        self.speaker = None
         self.loop: asyncio.AbstractEventLoop | None = None
         self.overlay = None
         self.tray = None
@@ -148,6 +151,8 @@ class TrayApp:
             MenuItem("Dry-run (show the plan, click nothing)", lambda: self._set_live(False), checked=lambda: not self.live),
             MenuItem("Live (moves your mouse and keyboard)", lambda: self._set_live(True), checked=lambda: self.live),
             MenuItem("", None),
+            MenuItem("Speak replies", self._toggle_speak, checked=lambda: self.speak,
+                     enabled=lambda: self.speaker is not None),
             MenuItem("Open the log", lambda: os.startfile(_data_dir() / "tray.log")),
             MenuItem("Quit", self._quit_clicked),
         ]
@@ -165,6 +170,11 @@ class TrayApp:
         text = ask_text()
         if text:
             self._call(self._submit, text)
+
+    def _toggle_speak(self) -> None:
+        self.speak = not self.speak
+        if not self.speak and self.speaker is not None:
+            self.speaker.stop()
 
     def _stop_clicked(self) -> None:
         self._call(self._stop_task, "stopped from the tray menu")
@@ -204,6 +214,8 @@ class TrayApp:
     def _ptt_down(self) -> None:
         if self.recorder.recording:
             return
+        if self.speaker is not None:
+            self.speaker.stop()  # talking over it means: be quiet and listen
         self._stop_task("push to talk")
         if not self.stt_ready.is_set():
             self.overlay.state("thinking", "Loading speech recognition…")
@@ -276,7 +288,7 @@ class TrayApp:
         print(f"\n=== task ({'LIVE' if self.live else 'dry-run'}): {text}", flush=True)
         try:
             code = await _run_async(args, cfg, overlay=self.overlay, killswitch=self.killswitch,
-                                    confirm=self._confirm)
+                                    confirm=self._confirm, speaker=self.speaker if self.speak else None)
             print(f"=== exit {code}", flush=True)
         except Exception as exc:
             print(f"=== task failed: {type(exc).__name__}: {exc}", flush=True)
@@ -287,8 +299,18 @@ class TrayApp:
     # ------------------------------------------------------------ main
     def _load_stt(self) -> None:
         from ..audio.stt import make_stt
+        from ..audio.tts import make_speaker
         from ..config import Config
 
+        if self.tts_spec != "off":
+            speaker = make_speaker(self.tts_spec)
+            if hasattr(speaker, "warm_up"):
+                try:
+                    speaker.warm_up()
+                except Exception as exc:
+                    print(f"tts warm-up failed: {exc}", flush=True)
+            self.speaker = speaker
+            print(f"spoken replies: {speaker.name}", flush=True)
         try:
             self.stt = make_stt(self.stt_spec, Config())
             if hasattr(self.stt, "preload"):
@@ -337,6 +359,8 @@ class TrayApp:
             self._stop_task("quit")
             if self.task is not None:
                 await asyncio.gather(self.task, return_exceptions=True)
+            if self.speaker is not None:
+                self.speaker.close()
             self.tray.stop()
             self.overlay.close()
         return 0
