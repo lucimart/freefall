@@ -42,6 +42,9 @@ class Executor:
             return res
         if cmd.verb == "open" and self.live:
             if sys.platform == "win32":
+                if self.killswitch.stopped:
+                    res.error = "stopped by kill switch"
+                    return res
                 # The CLI opens apps and folders itself on Windows.
                 res.error = await asyncio.to_thread(open_name, cmd.args["text"])
                 res.posted_t = self.clock.now()

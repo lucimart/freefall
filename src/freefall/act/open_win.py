@@ -109,10 +109,28 @@ def resolve(name: str) -> tuple[str, str] | None:
     hit = _pick(n, _start_apps())
     if hit:
         return "appid", hit[1]
-    exe = shutil.which(n + ".exe") if " " not in n else None
+    exe = _which_on_path(n) if " " not in n else None
     if exe:
         return "exe", exe
     return None
+
+
+def _which_on_path(name: str) -> str | None:
+    """An .exe on PATH, never from the current directory: shutil.which on
+    Windows looks in the working directory first, which would let a planted
+    notepad.exe there run instead of the real one."""
+    cwd = os.path.normcase(os.path.abspath(os.getcwd()))
+    dirs = [
+        d for d in os.environ.get("PATH", "").split(os.pathsep)
+        if d.strip() not in ("", ".") and os.path.isabs(d)
+        and os.path.normcase(os.path.abspath(d)) != cwd
+    ]
+    exe = shutil.which(name + ".exe", path=os.pathsep.join(dirs)) if dirs else None
+    if not exe or not os.path.isabs(exe):
+        return None
+    if os.path.normcase(os.path.dirname(os.path.abspath(exe))) == cwd:
+        return None
+    return exe
 
 
 def open_name(name: str) -> str | None:
