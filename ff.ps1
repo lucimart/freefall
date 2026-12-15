@@ -4,6 +4,7 @@
 #   .\ff.ps1 -Live "open Notepad and type hello"            # real mouse and keyboard (asks first)
 #   .\ff.ps1 -Voice -Live                                   # talk instead of typing (needs an STT key)
 #   .\ff.ps1 -Doctor
+#   .\ff.ps1 -NoOverlay "..."                               # hide the on-screen companion
 #
 # Keys are read from the User environment, never written here:
 #   [Environment]::SetEnvironmentVariable('OPENROUTER_API_KEY', '<key>', 'User')
@@ -13,6 +14,7 @@ param(
     [switch]$Live,
     [switch]$Voice,
     [switch]$Doctor,
+    [switch]$NoOverlay,
     [string]$Provider = $(if ($env:FREEFALL_PROVIDER) { $env:FREEFALL_PROVIDER } else { "openrouter:anthropic/claude-haiku-5.5" }),
     [string]$Decider = $(if ($env:FREEFALL_DECIDER) { $env:FREEFALL_DECIDER } else { "jev:openrouter:typesafe/jev-1.14" })
 )
@@ -33,6 +35,7 @@ if ($Doctor) { $env:FREEFALL_PROVIDER = $Provider; $env:FREEFALL_DECIDER = $Deci
 
 $runArgs = @("run", "--provider", $Provider, "--decider", $Decider)
 $runArgs += $(if ($Live) { "--live" } else { "--dry-run" })
+if ($NoOverlay) { $runArgs += "--no-overlay" }
 if ($Voice) { $runArgs += "--voice" } elseif ($Text) { $runArgs += @("--text", $Text) } else { throw "Give a task in quotes, or -Voice." }
 & $ff @runArgs
 exit $LASTEXITCODE

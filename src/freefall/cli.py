@@ -507,8 +507,19 @@ async def _run_async(args, cfg: Config) -> int:
     killswitch = KillSwitch()
     exec_backend = make_input_backend(live)
     executor = Executor(exec_backend, clock, killswitch, live=live)
+    from .overlay import NullOverlay, OverlayExecutor, make_overlay, overlay_confirm
+
+    overlay = make_overlay(enabled=not getattr(args, "no_overlay", False))
+    confirm = terminal_confirm
+    if overlay.error:
+        out(f"overlay unavailable: {overlay.error}")
+    elif not isinstance(overlay, NullOverlay):
+        out("overlay on: the companion shows where Freefall acts"
+            + ("" if overlay.excluded_from_capture else " (warning: it may appear in screenshots)"))
+        executor = OverlayExecutor(executor, overlay, dry_run=not live)
+        confirm = overlay_confirm(terminal_confirm, overlay, ring.newest)
     gate = SafetyGate(decider, threshold=cfg.risk_threshold, timeout_s=cfg.risk_timeout_s, mode=cfg.risk_check,
-                      confirm=terminal_confirm, live=live,
+                      confirm=confirm, live=live,
                       confirmations=cfg.confirmations and not getattr(args, "no_confirm", False))
     tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
     from .act.ax import element_chain
@@ -528,16 +539,25 @@ async def _run_async(args, cfg: Config) -> int:
         from .act.interrupt import UserInputMonitor
 
         loop = asyncio.get_running_loop()
+        def user_took_over(kind: str) -> None:
+            overlay.state("paused", "Paused: you have control")
+            loop.call_soon_threadsafe(brain.interrupt, f"user {kind}")
+
+        def killed() -> None:
+            overlay.state("stopped", "Stopped (Esc twice)")
+            loop.call_soon_threadsafe(out, "KILL SWITCH: Esc x2, stopping")
+
         monitor = UserInputMonitor(
             killswitch,
-            on_user_input=(lambda kind: loop.call_soon_threadsafe(brain.interrupt, f"user {kind}")) if live else None,
-            on_kill=lambda: loop.call_soon_threadsafe(out, "KILL SWITCH: Esc x2, stopping"),
+            on_user_input=user_took_over if live else None,
+            on_kill=killed,
         ).start()
         brain.user_idle = monitor.idle_for
         if monitor.error:
             out(f"warning: {monitor.error}; Esc x2 and user-input interruption are OFF")
             if live:
                 out("refusing --live without the input monitor")
+                overlay.close()
                 monitor.stop()
                 tasks.close()
                 tele.close()
@@ -549,12 +569,15 @@ async def _run_async(args, cfg: Config) -> int:
 
     task_text = args.text
     voice_task = None
+    result = None
     try:
         if args.voice or args.voice_file:
+            overlay.state("listening")
             try:
                 task_text = await _voice_start(args, cfg, decider, brain, out)
             except Exception as exc:
                 out(f"voice input unavailable: {exc}")
+                overlay.state("error", "Voice input unavailable")
                 return 2
             if task_text is None:
                 out("no utterance addressed to the agent; nothing to do")
@@ -564,11 +587,15 @@ async def _run_async(args, cfg: Config) -> int:
             out("nothing to do: pass --text or --voice/--voice-file")
             return 2
         out(f"task: {task_text}")
+        overlay.state("thinking")
         result = await brain.run(task_text)
     except KeyboardInterrupt:
         killswitch.trigger("Ctrl+C")
+        overlay.close()
         raise
     finally:
+        if result is None:
+            overlay.close()
         executor.release_all()
         capturer.stop()
         if monitor:
@@ -577,6 +604,7 @@ async def _run_async(args, cfg: Config) -> int:
             voice_task.cancel()
         await aclose_all()
 
+    _overlay_result(overlay, result)
     if result.status == "unverified":
         out(f"result: unverified after {result.turns} turn(s), {result.commands} command(s); "
             f"model claimed: {result.summary}")
@@ -595,6 +623,20 @@ async def _run_async(args, cfg: Config) -> int:
     tasks.close()
     ok = {"done", "asked", "max_turns"} | ({"unverified"} if not live else set())  # dry-run cannot verify
     return 0 if result.status in ok else 1
+
+
+def _overlay_result(overlay, result) -> None:
+    """Show how the run ended on the companion for a moment, then close it."""
+    status, summary = result.status, (result.summary or "")[:160]
+    if status == "done":
+        overlay.state("done", summary or "Done")
+    elif status == "stopped":
+        overlay.state("stopped", summary or "Stopped")
+    elif status in ("error", "timeout"):
+        overlay.state("error", (result.error or status)[:160])
+    else:
+        overlay.state("idle", summary or None)
+    overlay.close(linger_s=2.2)
 
 
 async def _voice_start(args, cfg: Config, decider, brain, out):
@@ -806,6 +848,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--no-confirm", action="store_true",
                    help="never ask before sending, deleting, paying or entering credentials")
     r.add_argument("--quiet", action="store_true", help="hide mapped OS events")
+    r.add_argument("--no-overlay", action="store_true",
+                   help="Windows: hide the on-screen companion that shows where Freefall acts")
     r.set_defaults(func=cmd_run)
 
     d = sub.add_parser("doctor", help="check permissions, keys and providers")
