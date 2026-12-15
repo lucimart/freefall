@@ -53,7 +53,8 @@ if ($Tray) {
     $trayArgs = @("-m", "freefall.cli", "tray", "--provider", $Provider, "--decider", $Decider, "--stt", $Stt)
     if ($Live) { $trayArgs += "--live" }
     Start-Process -FilePath (Join-Path $venv "pythonw.exe") -ArgumentList $trayArgs -WorkingDirectory $PSScriptRoot -WindowStyle Hidden
-    "Freefall tray started. Hold Ctrl+Space and speak. Log: $env:LOCALAPPDATA\Freefall\tray.log"
+    "Freefall tray started. Hold Ctrl+Space (Ctrl+Alt+Space if another app owns it; the tray notification says which) and speak."
+    "Log: $env:LOCALAPPDATA\Freefall\tray.log"
     exit 0
 }
 
