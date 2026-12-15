@@ -743,6 +743,9 @@ def _failure_line(result, spanish: bool) -> str | None:
                 else f"I could not finish it in {n} turns.")
     if result.status == "timeout":
         return "Se me acabó el tiempo sin terminarlo." if spanish else "I ran out of time before finishing."
+    if result.status == "stuck":
+        return ("Lo que hago no cambia nada en la pantalla, así que me he parado." if spanish
+                else "My clicks and keys change nothing on screen, so I stopped.")
     if result.status == "error":
         return "Algo falló y no he podido terminarlo." if spanish else "Something failed and I could not finish."
     return None
@@ -761,7 +764,7 @@ def _overlay_result(overlay, result, close: bool = True, dry_run: bool = False, 
         overlay.state("done", summary or "Done")
     elif status == "stopped":
         overlay.state("stopped", summary or "Stopped")
-    elif status in ("error", "timeout", "max_turns"):
+    elif status in ("error", "timeout", "max_turns", "stuck"):
         overlay.state("error", (failure or result.error or status)[:160])
     else:
         overlay.state("idle", summary or None)

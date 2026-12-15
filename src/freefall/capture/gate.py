@@ -43,6 +43,26 @@ def diff_score(a: Image.Image | None, b: Image.Image) -> float:
     return float(ImageStat.Stat(ImageChops.difference(a, b)).mean[0])
 
 
+def changed_pixels(a: Image.Image, b: Image.Image, width: int = 640, delta: int = 24,
+                   ignore_bottom: float = 0.06) -> int:
+    """How many pixels differ by more than `delta` (0..255 gray) between two
+    screenshots scaled to `width`. Finer than the change gate's thumbnail, so
+    a few typed characters count. The bottom strip (taskbar clock) is left
+    out: a minute ticking over is not a reaction to an action."""
+    h = max(1, round(a.height * width / max(1, a.width)))
+    ga = a.convert("L").resize((width, h), Image.Resampling.BILINEAR)
+    gb = b.convert("L").resize((width, h), Image.Resampling.BILINEAR)
+    keep = max(1, h - round(h * ignore_bottom))
+    d = ImageChops.difference(ga, gb).crop((0, 0, width, keep))
+    return sum(d.point(lambda v: 255 if v > delta else 0).histogram()[255:])
+
+
+def decode_jpeg(data: bytes) -> Image.Image:
+    img = Image.open(io.BytesIO(data))
+    img.load()
+    return img
+
+
 class ChangeGate:
     """Keep a frame when it differs enough from the last kept frame, or when
     `heartbeat_s` has passed so the model never works from a stale view."""

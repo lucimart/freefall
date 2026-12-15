@@ -96,7 +96,7 @@ def same_app(opened: str, front: str) -> bool:
 
 @dataclass
 class RunResult:
-    status: str  # done | asked | unverified | max_turns | timeout | stopped | error
+    status: str  # done | asked | unverified | max_turns | stuck | timeout | stopped | error
     summary: str = ""
     turns: int = 0
     commands: int = 0
@@ -121,6 +121,9 @@ class Printer:
 
 _TOGGLE_KEYS = {"playpause", "mute", "nexttrack", "previoustrack"}
 FRONT_TIMEOUT_S = 0.4
+# Stuck detector: a turn whose actions left the screen unchanged.
+STUCK_TURNS = 2  # consecutive unchanged turns before the run stops
+STUCK_MIN_PIXELS = 40  # changed pixels (at 640 px wide) that count as a reaction
 # Keys that can put another app or window in front (normalized names).
 _SWITCH_KEYS = {"cmd", "rightcmd", "option", "rightoption", "tab", "return", "enter", "escape"}
 _GLOBAL_KEYS = _TOGGLE_KEYS | {"stopmedia", "volumeup", "volumedown"}
@@ -225,6 +228,9 @@ class Brain:
         self.front = front
         self._turn_front: str | None = None  # app in front when this turn's screenshot was taken
         self._switched = False  # a command this turn may have changed the app in front
+        self._turn_frame: Frame | None = None  # the screenshot this turn planned from
+        self._turn_effects = 0  # commands this turn that should show on screen
+        self._stuck = 0  # consecutive turns whose actions changed nothing
         # Pointer lane for `point "..."` lines; None = not available here.
         self.pointer = pointer
         # Accessibility element tables from the client (elements.ElementStore);
@@ -543,6 +549,9 @@ class Brain:
         if _may_switch(cmd):
             self._switched = True
         res = await self.executor.execute(cmd, frame)
+        if res.error is None and cmd.verb in MUTATING and not (
+                cmd.verb == "press" and set(cmd.args.get("keys") or []) <= _GLOBAL_KEYS):
+            self._turn_effects += 1
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
         if cmd.verb in MUTATING:
             self._last_dispatch_t = timing.dispatched_t
@@ -684,6 +693,7 @@ class Brain:
         """Run one planner turn. Returns (#commands, stopped_early)."""
         frames = self.ring.latest(self.cfg.frames_per_turn)
         frame = frames[-1]
+        self._turn_frame = frame
         # The element table read for this frame (the client sends it just
         # after the frame); none when the client sends no tables or its newest
         # one is for another frame size.
@@ -962,6 +972,45 @@ class Brain:
             return False
         return rect[2] * rect[3] < self.cfg.replan_min_area * f.width * f.height
 
+    async def _stuck_check(self) -> bool:
+        """After a turn that acted: did the screen react at all? Feedback on
+        the first unchanged turn, True (stop) after STUCK_TURNS in a row.
+        Seen live: clicks and typing into Stremio's search did nothing, and
+        the planner kept clicking the same spot for the whole run."""
+        before, acted = self._turn_frame, self._turn_effects
+        if not acted or before is None or self.cfg.dry_run or self._last_dispatch_t is None:
+            return False
+        changed_after = getattr(self.ring, "changed_after", None)
+        if changed_after is not None and changed_after(before.t) is not None:
+            self._stuck = 0  # the capture gate already saw the screen change
+            return False
+        # Small changes (a few typed letters) never pass the capture gate:
+        # compare finely against a frame kept after the last action had time
+        # to show. Heartbeats keep one coming every couple of seconds.
+        t0 = self._last_dispatch_t + 0.3
+        after = await self.ring.wait_for(lambda f: f.t > t0, 2.5) if hasattr(self.ring, "wait_for") else None
+        if after is None or after.seq == before.seq or not before.jpeg or not after.jpeg:
+            return False
+        from ..capture.gate import changed_pixels, decode_jpeg
+
+        try:
+            n = await asyncio.to_thread(lambda: changed_pixels(decode_jpeg(before.jpeg), decode_jpeg(after.jpeg)))
+        except Exception:  # an undecodable frame says nothing about the app
+            return False
+        if n >= STUCK_MIN_PIXELS:
+            self._stuck = 0
+            return False
+        self._stuck += 1
+        self.print(f"stuck: {acted} action(s) this turn changed {n} px ({self._stuck}/{STUCK_TURNS})")
+        self._log("stuck", turns=self._stuck, changed_px=n, actions=acted)
+        if self._stuck >= STUCK_TURNS:
+            return True
+        self.feedback.append(
+            "Your last actions changed nothing on screen: the click or keys did not reach the app, or the "
+            "app ignored them. Do not repeat them. Try a different way (another element, a keyboard "
+            "shortcut, open the app again), or use say to tell the user what blocks you.")
+        return False
+
     async def _settle(self) -> None:
         """Wait (bounded) until the screen shows a reaction to our last action."""
         if not self.cfg.dry_run and self._last_dispatch_t is not None:
@@ -1071,6 +1120,7 @@ class Brain:
         self._repeat_warned: set[str] = set()
         self._missing_content = None
         self._content_check = None
+        self._stuck = 0
         if self.decider is not None and self.cfg.missing_content_threshold is not None:
             # Runs alongside turn 1; only a `type` waits for it (~200 ms).
             text = f"Request: {task}"
@@ -1112,6 +1162,7 @@ class Brain:
             self._inspected = self._showed = self._refused_turn = False
             self._turn_verbs = set()
             self._switched = False
+            self._turn_effects = 0
             turn_task = asyncio.create_task(self._turn(turn))
             if early is not None:
                 try:
@@ -1189,6 +1240,10 @@ class Brain:
                 break
             # Let the screen react before the next observation.
             await self._settle()
+            if await self._stuck_check():
+                result.status, result.summary = "stuck", ""
+                result.error = f"the last {self._stuck} turns of actions changed nothing on screen"
+                break
         result.turns = turn
         if self._content_check is not None:  # no `type` this run: the verdict is not needed
             self._content_check.cancel()

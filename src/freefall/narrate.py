@@ -66,6 +66,7 @@ _STATUS = {
     "asked": "the agent asked the user something",
     "unverified": "actions were done but the result could not be confirmed on screen",
     "max_turns": "gave up after several attempts without finishing",
+    "stuck": "stopped because its clicks and keys changed nothing on screen",
     "timeout": "ran out of time",
     "error": "failed with an error",
     "stopped": "stopped by the user",
