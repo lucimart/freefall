@@ -20,8 +20,8 @@ from ..act.executor import ExecResult
 from ..act.mapping import Mapping
 from ..clock import ActionTiming, SessionClock
 from ..commands import (
-    GUIDE_VERBS, MAX_LABEL_CHARS, MUTATING, NORM1000, Command, LineParser, Rejected, coordinate_space, element_name,
-    parse_line, quote,
+    GUIDE_VERBS, MAX_LABEL_CHARS, MUTATING, NORM1000, TOOL_VERBS, Command, LineParser, Rejected, coordinate_space,
+    element_name, parse_line, quote,
 )
 from ..decide import base as dq
 from ..decide.base import Decider
@@ -206,6 +206,7 @@ class Brain:
         self.extra_images: list[Frame] = []
         self.interrupted = asyncio.Event()
         self.conversation = ""
+        self.tool_results: list[str] = []
         self._content_check: asyncio.Task | None = None
         self._missing_content: float | None = None
         self.task_from_partial = False
@@ -390,6 +391,11 @@ class Brain:
             if assessment is not None:
                 assessment.cancel()  # each line the pointer returns is gated on its own
             await self._point(cmd, timing, frame)
+            return
+        if cmd.verb in TOOL_VERBS:
+            if assessment is not None:
+                assessment.cancel()  # read-only, nothing reaches the screen
+            await self._tool(cmd, timing)
             return
         if cmd.verb == "note":
             self.tasks.note(cmd.args["text"])
@@ -593,6 +599,7 @@ class Brain:
             guide=self.cfg.guide,
             background=self.cfg.background,
             conversation=self.conversation,
+            tool_results=self.tool_results,
         )
         self.feedback = []
         images = list(frames) + self.extra_images
@@ -736,6 +743,29 @@ class Brain:
         # App-response watchers keep running into the next turn: they only
         # fill in clocks, and the loop waits for the screen to react itself.
         return n_cmds, stopped
+
+    async def _tool(self, cmd: Command, timing: ActionTiming) -> None:
+        """search / read (freefall.agent_tools): the result reaches the
+        planner next turn as untrusted data."""
+        from .. import agent_tools
+
+        fn = agent_tools.search if cmd.verb == "search" else agent_tools.read
+        t0 = time.perf_counter()
+        try:
+            out = await asyncio.to_thread(fn, cmd.args["text"])
+        except Exception as exc:  # a tool failure is feedback, never a crashed run
+            out = f'{cmd.verb} "{cmd.args["text"]}": failed ({type(exc).__name__})'
+        timing.dispatched_t = self.clock.now()
+        ms = (time.perf_counter() - t0) * 1000
+        self.tool_results.append(out)
+        self.confirmed.append(f"{cmd.as_written} (result under Tool results)")
+        self.print(f"  {out.splitlines()[0][:120]} ({ms:.0f} ms, {len(out)} chars)")
+        self._log("tool", verb=cmd.verb, arg=cmd.args["text"], ms=round(ms, 1), chars=len(out))
+        if cmd.verb == "read" and "\n" in out and self._content_check is not None:
+            # The content was found: the run-start missing_content verdict is stale.
+            self._content_check.cancel()
+            self._content_check = None
+        self._finish_timing(timing)
 
     async def _content_p(self) -> float | None:
         """The missing_content verdict, awaited once (it ran alongside turn 1)."""
@@ -896,6 +926,7 @@ class Brain:
         else:
             await self.ground_target(task, first)
         result = RunResult("max_turns")
+        self.tool_results = []
         self._missing_content = None
         self._content_check = None
         if self.decider is not None and self.cfg.missing_content_threshold is not None:

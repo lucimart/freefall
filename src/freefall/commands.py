@@ -37,7 +37,10 @@ INK_VERBS = {"circle", "arrow", "highlight", "clear"}
 VERBS = {
     "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
     "wait", "inspect", "say", "done", "task", "note", "point", "focus", "open", "ink",
+    "search", "read",
 } | INK_VERBS
+# Read-only agent tools (freefall.agent_tools): run by the brain, results next turn.
+TOOL_VERBS = {"search", "read"}
 VERB_ALIASES = {
     "doubleclick": "double", "double_click": "double", "dblclick": "double",
     "rightclick": "click", "right_click": "click", "mouse_move": "move", "hover": "move",
@@ -61,7 +64,7 @@ COORD_VERBS = POINTER | {"point_at", "circle", "arrow", "highlight"}
 # refused in code (brain and client), so a verb added later is refused until
 # it is listed here.
 GUIDE_VERBS = {"say", "done", "note", "task", "wait", "inspect"} | SHOW_VERBS
-STRING_VERBS = {"type", "say", "done", "note", "point", "open"}
+STRING_VERBS = {"type", "say", "done", "note", "point", "open", "search", "read"}
 MAX_WAIT_MS = 10_000
 MAX_TYPE_CHARS = 2_000
 MAX_POINT_CHARS = 200
@@ -382,6 +385,8 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
             return bad(f"point needs one short instruction (1-{MAX_POINT_CHARS} printable chars)")
         if verb == "open" and not (text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable()):
             return bad(f"open needs an app or folder name (1-{MAX_OPEN_CHARS} printable chars)")
+        if verb in TOOL_VERBS and not (text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable()):
+            return bad(f"{verb} needs words or a path (1-{MAX_OPEN_CHARS} printable chars)")
         return Command(verb, {"text": text}, raw, index)
 
     tokens = [t for t in re.split(r"[\s,]+", rest) if t]
