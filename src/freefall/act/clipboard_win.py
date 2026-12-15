@@ -52,11 +52,13 @@ def sequence() -> int:
     return int(_user32.GetClipboardSequenceNumber())
 
 
-def snapshot() -> tuple[bool, str | None]:
-    """(restorable, text). restorable is False when the clipboard holds
-    something besides plain text, or cannot be opened."""
+def snapshot() -> tuple[bool, str | None, bool]:
+    """(restorable, text, private). restorable is False when the clipboard
+    holds something besides plain text, or cannot be opened. private is True
+    when it carried any opt-out marker (a password manager sets them): the
+    restore must carry them again so the text stays out of history."""
     if not _open():
-        return False, None
+        return False, None, False
     try:
         fmt, formats = 0, set()
         while True:
@@ -64,17 +66,18 @@ def snapshot() -> tuple[bool, str | None]:
             if not fmt:
                 break
             formats.add(fmt)
-        private = {_user32.RegisterClipboardFormatW(name) for name, _ in _PRIVATE_FORMATS}
-        if formats - _TEXT_FORMATS - private:
-            return False, None
+        markers = {_user32.RegisterClipboardFormatW(name) for name, _ in _PRIVATE_FORMATS}
+        private = bool(formats & markers)
+        if formats - _TEXT_FORMATS - markers:
+            return False, None, private
         if CF_UNICODETEXT not in formats:
-            return True, None
+            return True, None, private
         h = _user32.GetClipboardData(CF_UNICODETEXT)
         if not h:
-            return True, None
+            return True, None, private
         p = _kernel32.GlobalLock(h)
         try:
-            return True, ctypes.wstring_at(p)
+            return True, ctypes.wstring_at(p), private
         finally:
             _kernel32.GlobalUnlock(h)
     finally:

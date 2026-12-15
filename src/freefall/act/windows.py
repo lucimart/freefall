@@ -249,7 +249,7 @@ class WindowsBackend:
         restore, such as an image or copied files."""
         from . import clipboard_win as cb
 
-        restorable, previous = cb.snapshot()
+        restorable, previous, was_private = cb.snapshot()
         if not restorable or not cb.set_text(text):
             return False
         ours = cb.sequence()
@@ -263,5 +263,6 @@ class WindowsBackend:
         self._dispatch(self._vk_inputs(ctrl, True))
         time.sleep(PASTE_SETTLE_S)  # the app reads the clipboard while handling ctrl+v
         if cb.sequence() == ours:  # nobody copied anything since: safe to restore
-            cb.set_text(previous, private=False)  # the user's own text, as it was
+            # The user's own text, as it was: private again if it came private.
+            cb.set_text(previous, private=was_private)
         return True
