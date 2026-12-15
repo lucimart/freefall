@@ -1,7 +1,7 @@
 # Freefall launcher for Windows: DeepSeek flash plans, Jev (TypeSafe) decides.
 #
 #   .\ff.ps1 -Tray                                          # tray app: hold Ctrl+Space and speak
-#   .\ff.ps1 -Tray -Live                                    # tray app starting in Live mode
+#   .\ff.ps1 -Tray -DryRun                                  # tray app starting in dry-run (Live is the default)
 #   .\ff.ps1 -Tray -Stop                                    # quit a running tray app
 #   .\ff.ps1 "open Calculator and compute 12*7"            # one task, dry run: plans, posts nothing
 #   .\ff.ps1 -Live "open Notepad and type hello"            # real mouse and keyboard (asks first)
@@ -16,6 +16,7 @@
 param(
     [Parameter(Position = 0)][string]$Text,
     [switch]$Live,
+    [switch]$DryRun,
     [switch]$Tray,
     [switch]$Stop,
     [switch]$Doctor,
@@ -51,7 +52,7 @@ if ($Tray) {
     }
     if ($running) { "Already running (pid $($running.ProcessId -join ', ')). Use -Tray -Stop first."; exit 0 }
     $trayArgs = @("-m", "freefall.cli", "tray", "--provider", $Provider, "--decider", $Decider, "--stt", $Stt)
-    if ($Live) { $trayArgs += "--live" }
+    $trayArgs += $(if ($DryRun) { "--dry-run" } else { "--live" })
     Start-Process -FilePath (Join-Path $venv "pythonw.exe") -ArgumentList $trayArgs -WorkingDirectory $PSScriptRoot -WindowStyle Hidden
     "Freefall tray started. Hold Ctrl+Space (Ctrl+Alt+Space if another app owns it; the tray notification says which) and speak."
     "Log: $env:LOCALAPPDATA\Freefall\tray.log"

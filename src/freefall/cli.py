@@ -626,8 +626,14 @@ async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confir
     _overlay_result(overlay, result, close=own_overlay, dry_run=not live)
     if speaker is not None:
         # Speak the outcome only when the model did not already say something.
-        if live and not getattr(executor, "spoke", False) and result.status in ("done", "asked") and result.summary:
-            speaker.say(result.summary)
+        if live and not getattr(executor, "spoke", False) and result.summary:
+            if result.status in ("done", "asked"):
+                speaker.say(result.summary)
+            elif result.status == "unverified":
+                # Acted, but the decider could not see the effect yet: say so instead of staying mute.
+                from .audio.tts import guess_language
+                lead = "Sin confirmar: " if guess_language(result.summary) == "es" else "Not confirmed: "
+                speaker.say(lead + result.summary)
         if own_speaker:
             await asyncio.to_thread(speaker.drain, 30.0)  # the CLI exits next: let the reply finish
             speaker.close()
@@ -888,7 +894,10 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--provider", help="vendor:model planner, e.g. deepseek:deepseek-flash")
     t.add_argument("--decider", help="local | jev | structured:<provider> | ...")
     t.add_argument("--stt", help="speech-to-text, default whisper:large-v3-turbo (local, no key)")
-    t.add_argument("--live", action="store_true", help="start in Live mode (switchable from the tray menu)")
+    tm = t.add_mutually_exclusive_group()
+    tm.add_argument("--live", dest="live", action="store_true", default=True,
+                    help="start in Live mode (default; switchable from the tray menu)")
+    tm.add_argument("--dry-run", dest="live", action="store_false", help="start in dry-run: plan only, act on nothing")
     t.add_argument("--tts", default="piper", help="speak replies: piper (default) | piper:<voice> | sapi | off")
     t.set_defaults(func=cmd_tray)
 
