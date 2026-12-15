@@ -34,7 +34,8 @@ class OSEvent:
             return f"{self.kind}({where}){extra}{cs}{fl}"
         if self.kind in {"key_down", "key_up"}:
             fl = f" flags=0x{self.flags:x}" if self.flags else ""
-            return f"{self.kind}({self.key}=0x{self.keycode:02x}){fl}"
+            code = f"=0x{self.keycode:02x}" if self.keycode is not None else ""  # media keys have no Quartz code
+            return f"{self.kind}({self.key}{code}){fl}"
         if self.kind == "scroll":
             return f"scroll({self.x:.1f},{self.y:.1f} dx={self.dx} dy={self.dy})"
         if self.kind == "unicode":

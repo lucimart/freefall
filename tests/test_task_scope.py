@@ -145,3 +145,10 @@ def test_open_brings_an_already_running_app_forward(monkeypatch):
     monkeypatch.setattr(focus_win, "restore", lambda h: restored.append(h) or True)
     assert open_win.open_name("Stremio") is None
     assert restored == [4242]
+
+def test_a_run_can_press_a_media_key_end_to_end(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    brain, _, backend, _ = make('press playpause\ndone "paused"\n')
+    result = asyncio.run(brain.run("pausa el video"))
+    assert result.status == "done", result.error
+    assert [e.describe() for e in backend.posted if e.key == "playpause"] == ["key_down(playpause)", "key_up(playpause)"]
