@@ -80,6 +80,8 @@ class AdapterTests(IsolatedAsyncioTestCase):
             self.assertEqual(
                 body["assets"][body["state"]["frames"][0]]["data_base64"], "YWJj"
             )
+            # TypeSafe answers 400 to image assets without this opt-in header.
+            self.assertEqual(request.headers["typesafe-danger-zone-images"], "true")
             return httpx.Response(
                 200, json={"answers": {"done": {"type": "noul", "noul": 0.9}}}
             )
@@ -94,6 +96,7 @@ class AdapterTests(IsolatedAsyncioTestCase):
         def handle(request):
             self.assertEqual(str(request.url), "https://openrouter.ai/api/v1/decisions")
             self.assertEqual(request.headers["authorization"], "Bearer or-test")
+            self.assertNotIn("typesafe-danger-zone-images", request.headers)
             body = json.loads(request.content)
             self.assertEqual(body["model"], "typesafe/jev-1.14")
             self.assertNotIn("assets", body)

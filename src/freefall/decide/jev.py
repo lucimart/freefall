@@ -67,12 +67,12 @@ class JevDecider:
             }
             evidence["frames"] = list(assets)
             body["assets"] = assets
+        headers = {"Authorization": f"Bearer {key}"}
+        if images and not self.openrouter:
+            # TypeSafe rejects image assets (400 api_usage_error) unless this opt-in header is sent.
+            headers["TypeSafe-Danger-Zone-Images"] = "true"
         async with httpx.AsyncClient(timeout=30) as client:
-            response = await client.post(
-                f"{self.base_url}/{path}",
-                json=body,
-                headers={"Authorization": f"Bearer {key}"},
-            )
+            response = await client.post(f"{self.base_url}/{path}", json=body, headers=headers)
             response.raise_for_status()
             rows = []
             for name, row in response.json()["answers"].items():
