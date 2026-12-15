@@ -141,6 +141,7 @@ def open_name(name: str) -> str | None:
     if target is None:
         return f'no app or folder called "{name}" was found; try the Start menu (press win, type the name, press return)'
     kind, value = target
+    before = _foreground()
     try:
         if kind == "appid":
             # shell:AppsFolder launches Store and desktop apps by their AppUserModelID.
@@ -149,4 +150,30 @@ def open_name(name: str) -> str | None:
             os.startfile(value)  # folder, .lnk or .exe: no arguments, no shell parsing
     except OSError as exc:
         return f"could not open {name}: {exc}"
+    # The model often types right after `open`: hold the next command until the
+    # new window has the focus, or keys land in whatever window was in front.
+    _wait_new_foreground(before)
     return None
+
+
+def _foreground() -> int:
+    import ctypes
+
+    return ctypes.windll.user32.GetForegroundWindow() or 0
+
+
+def _wait_new_foreground(before: int, timeout_s: float = 2.0, settle_s: float = 0.15) -> bool:
+    """Wait until another window takes the foreground. False on timeout, e.g.
+    when the app was already in front."""
+    import ctypes
+    import time
+
+    user32 = ctypes.windll.user32
+    end = time.monotonic() + timeout_s
+    while time.monotonic() < end:
+        hwnd = user32.GetForegroundWindow()
+        if hwnd and hwnd != before and user32.GetWindowTextLengthW(hwnd) > 0:
+            time.sleep(settle_s)  # let the window finish drawing and take keyboard focus
+            return True
+        time.sleep(0.05)
+    return False

@@ -623,17 +623,21 @@ async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confir
             voice_task.cancel()
         await aclose_all()
 
-    _overlay_result(overlay, result, close=own_overlay, dry_run=not live)
+    from .audio.tts import guess_language
+
+    spanish = guess_language(task_text or "") == "es"
+    failure = _failure_line(result, spanish)
+    _overlay_result(overlay, result, close=own_overlay, dry_run=not live, failure=failure)
     if speaker is not None:
         # Speak the outcome only when the model did not already say something.
-        if live and not getattr(executor, "spoke", False) and result.summary:
-            if result.status in ("done", "asked"):
+        if live and not getattr(executor, "spoke", False):
+            if result.status in ("done", "asked") and result.summary:
                 speaker.say(result.summary)
-            elif result.status == "unverified":
+            elif result.status == "unverified" and result.summary:
                 # Acted, but the decider could not see the effect yet: say so instead of staying mute.
-                from .audio.tts import guess_language
-                lead = "Sin confirmar: " if guess_language(result.summary) == "es" else "Not confirmed: "
-                speaker.say(lead + result.summary)
+                speaker.say(("Sin confirmar: " if spanish else "Not confirmed: ") + result.summary)
+            elif failure and result.status != "stopped":  # a stop is the user's own doing
+                speaker.say(failure)
         if own_speaker:
             await asyncio.to_thread(speaker.drain, 30.0)  # the CLI exits next: let the reply finish
             speaker.close()
@@ -657,7 +661,20 @@ async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confir
     return 0 if result.status in ok else 1
 
 
-def _overlay_result(overlay, result, close: bool = True, dry_run: bool = False) -> None:
+def _failure_line(result, spanish: bool) -> str | None:
+    """A plain sentence for runs that ended without finishing, or None."""
+    n = result.turns
+    if result.status == "max_turns":
+        return (f"No he podido terminarlo en {n} intentos." if spanish
+                else f"I could not finish it in {n} turns.")
+    if result.status == "timeout":
+        return "Se me acabó el tiempo sin terminarlo." if spanish else "I ran out of time before finishing."
+    if result.status == "error":
+        return "Algo falló y no he podido terminarlo." if spanish else "Something failed and I could not finish."
+    return None
+
+
+def _overlay_result(overlay, result, close: bool = True, dry_run: bool = False, failure: str | None = None) -> None:
     """Show how the run ended on the companion for a moment, then close it."""
     status, summary = result.status, (result.summary or "")[:160]
     if dry_run and status in ("done", "unverified"):
@@ -667,8 +684,8 @@ def _overlay_result(overlay, result, close: bool = True, dry_run: bool = False) 
         overlay.state("done", summary or "Done")
     elif status == "stopped":
         overlay.state("stopped", summary or "Stopped")
-    elif status in ("error", "timeout"):
-        overlay.state("error", (result.error or status)[:160])
+    elif status in ("error", "timeout", "max_turns"):
+        overlay.state("error", (failure or result.error or status)[:160])
     else:
         overlay.state("idle", summary or None)
     if close:

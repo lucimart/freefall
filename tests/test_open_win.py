@@ -61,3 +61,18 @@ def test_open_does_not_run_after_the_kill_switch(monkeypatch):
     cmd = Command(verb="open", args={"text": "Calculator"}, raw='open "Calculator"')
     res = asyncio.run(ex.execute(cmd, None))
     assert res.error == "stopped by kill switch" and calls == []
+
+
+def test_open_waits_for_the_new_window_before_returning(monkeypatch):
+    import sys
+
+    if sys.platform != "win32":
+        return
+    _fake(monkeypatch, apps=["Calculator"])
+    launched, waited = [], []
+    monkeypatch.setattr(open_win.subprocess, "Popen", lambda argv: launched.append(argv))
+    monkeypatch.setattr(open_win, "_foreground", lambda: 111)
+    monkeypatch.setattr(open_win, "_wait_new_foreground", lambda before: waited.append(before) or True)
+    assert open_win.open_name("Calculator") is None
+    assert launched == [["explorer.exe", "shell:AppsFolder\\Calculator!App"]]
+    assert waited == [111]

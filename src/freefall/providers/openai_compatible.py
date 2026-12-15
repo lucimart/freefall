@@ -2,6 +2,7 @@
 server that speaks /v1/chat/completions. OpenRouter subclasses this."""
 from __future__ import annotations
 
+import os
 from typing import AsyncIterator, Sequence
 
 from ..commands import model_space
@@ -54,7 +55,12 @@ class OpenAICompatibleProvider:
         return h
 
     def payload(self, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> dict:
-        return build_payload(self.model, messages, images, max_tokens)
+        p = build_payload(self.model, messages, images, max_tokens)
+        if self.vendor == "deepseek" and os.environ.get("FREEFALL_DEEPSEEK_THINKING", "").lower() not in ("1", "true", "on"):
+            # DeepSeek models reason by default: hundreds of hidden tokens per turn,
+            # which eat max_tokens and leave turns with no command at all.
+            p["thinking"] = {"type": "disabled"}
+        return p
 
     async def stream(
         self,
