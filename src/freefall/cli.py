@@ -613,7 +613,7 @@ async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confir
             voice_task.cancel()
         await aclose_all()
 
-    _overlay_result(overlay, result, close=own_overlay)
+    _overlay_result(overlay, result, close=own_overlay, dry_run=not live)
     if result.status == "unverified":
         out(f"result: unverified after {result.turns} turn(s), {result.commands} command(s); "
             f"model claimed: {result.summary}")
@@ -634,9 +634,12 @@ async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confir
     return 0 if result.status in ok else 1
 
 
-def _overlay_result(overlay, result, close: bool = True) -> None:
+def _overlay_result(overlay, result, close: bool = True, dry_run: bool = False) -> None:
     """Show how the run ended on the companion for a moment, then close it."""
     status, summary = result.status, (result.summary or "")[:160]
+    if dry_run and status in ("done", "unverified"):
+        # The model writes "done" as if it acted; in dry-run nothing happened.
+        status, summary = "idle", f"Dry-run, nothing was done. Plan: {summary}"[:160]
     if status == "done":
         overlay.state("done", summary or "Done")
     elif status == "stopped":
