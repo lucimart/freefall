@@ -119,34 +119,55 @@ def _data_dir() -> Path:
     return Path(base) / "Freefall"
 
 
-HISTORY_FILE = "history.json"
+HISTORY_FILE = "history.bin"
 HISTORY_MAX_AGE_S = 30 * 60  # a restart in the middle of a conversation keeps it; an old one is gone
 HISTORY_KEEP = 6
 
 
+def _seal(data: bytes) -> bytes:
+    from . import dpapi
+
+    return dpapi.protect(data)
+
+
+def _unseal(data: bytes) -> bytes:
+    from . import dpapi
+
+    return dpapi.unprotect(data)
+
+
 def load_history(path: Path, now: float | None = None) -> list[tuple[str, str, str]]:
-    """The recent conversation saved by the previous tray, if it is fresh."""
+    """The recent conversation saved by the previous tray, if it is fresh.
+    A stale or unreadable file is deleted."""
     import json
 
     now = time.time() if now is None else now
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if now - float(data["saved"]) > HISTORY_MAX_AGE_S:
-            return []
-        return [(str(a), str(b), str(c)) for a, b, c in data["entries"]][-HISTORY_KEEP:]
-    except (OSError, ValueError, KeyError, TypeError):
+        data = json.loads(_unseal(path.read_bytes()).decode("utf-8"))
+        if now - float(data["saved"]) <= HISTORY_MAX_AGE_S:
+            return [(str(a), str(b), str(c)) for a, b, c in data["entries"]][-HISTORY_KEEP:]
+    except FileNotFoundError:
         return []
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    path.unlink(missing_ok=True)
+    return []
 
 
 def save_history(path: Path, history: list, now: float | None = None) -> None:
+    """Requests, replies and typed text can hold anything the user said or
+    wrote: secrets are masked and the file is DPAPI-encrypted to this user."""
     import json
 
+    from ..agent_tools import mask_secrets
+
+    entries = [[mask_secrets(str(x)) for x in h] for h in history[-HISTORY_KEEP:]]
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        blob = _seal(json.dumps({"saved": time.time() if now is None else now, "entries": entries},
+                                ensure_ascii=False).encode("utf-8"))
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"saved": time.time() if now is None else now,
-                                   "entries": [list(h) for h in history[-HISTORY_KEEP:]]},
-                                  ensure_ascii=False), encoding="utf-8")
+        tmp.write_bytes(blob)
         os.replace(tmp, path)
     except OSError:
         pass

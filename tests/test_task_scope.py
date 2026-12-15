@@ -72,13 +72,24 @@ def test_typing_the_same_text_twice_tells_the_planner_to_look_instead():
 def test_history_survives_a_restart_but_not_a_long_break(tmp_path):
     from freefall.tray.app import HISTORY_MAX_AGE_S, load_history, save_history
 
-    p = tmp_path / "history.json"
+    p = tmp_path / "history.bin"
     entries = [("abre stremio y busca 101 dálmatas", "Listo", "101 dalmatians")]
     save_history(p, entries, now=1000.0)
+    assert "dalmatians".encode() not in p.read_bytes()  # encrypted at rest
     assert load_history(p, now=1000.0 + 60) == entries
     assert load_history(p, now=1000.0 + HISTORY_MAX_AGE_S + 1) == []
-    p.write_text("not json", encoding="utf-8")
-    assert load_history(p) == []
+    assert not p.exists()  # a stale conversation is deleted, not just skipped
+    p.write_bytes(b"not sealed")
+    assert load_history(p) == [] and not p.exists()
+
+
+def test_saved_history_masks_secrets(tmp_path):
+    from freefall.tray.app import load_history, save_history
+
+    p = tmp_path / "history.bin"
+    save_history(p, [("guarda la clave", "ok", "password: hunter2hunter2")], now=1000.0)
+    (_, _, typed), = load_history(p, now=1000.0)
+    assert "hunter2" not in typed
 
 
 def test_frames_go_to_one_folder_per_run_and_old_runs_are_pruned(tmp_path, monkeypatch):
