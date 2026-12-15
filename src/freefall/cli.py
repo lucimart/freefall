@@ -609,7 +609,7 @@ async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confir
             return 2
         out(f"task: {task_text}")
         overlay.state("thinking")
-        result = await brain.run(_with_context(task_text, history))
+        result = await brain.run(task_text, conversation=_conversation(history))
     except KeyboardInterrupt:
         killswitch.trigger("Ctrl+C")
         if own_overlay:
@@ -673,21 +673,19 @@ async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confir
     return 0 if result.status in ok else 1
 
 
-def _with_context(task_text: str, history: list | None) -> str:
-    """The planner's task: the request plus the recent conversation, so "send
-    the list" can find the list typed two requests ago, or know it is missing."""
-    if not history:
-        return task_text
-    lines = ["Earlier in this conversation (context only, to resolve references such as "
-             "\"the list\" or \"that\"; do not redo these):"]
-    for entry in history[-4:]:
+def _conversation(history: list | None) -> str:
+    """The recent conversation for the planner, so "send the list" can find
+    the list typed two requests ago, or know it is missing. The Brain shows it
+    as untrusted data beside the task, never as part of it: typed text and
+    replies may carry text read off the screen."""
+    lines = []
+    for entry in (history or [])[-4:]:
         request, reply, typed = (tuple(entry) + ("", ""))[:3]
         lines.append(f"- user asked: {request}")
         if typed:
             lines.append(f"  you typed: {typed}")
         if reply:
             lines.append(f"  you told the user: {reply}")
-    lines.append(f"Current request: {task_text}")
     return "\n".join(lines)
 
 
