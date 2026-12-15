@@ -411,6 +411,14 @@ class Brain:
                     assessment.cancel()
                 return
         key = _repeat_key(cmd)
+        if key and key.startswith("press ") and self._typed.get(key):
+            # A toggle pressed again undoes the first press (seen live: the
+            # video paused and resumed twice while the planner retried open).
+            self.confirmed.append(f"{cmd.as_written} (skipped: already pressed this run, it toggles)")
+            self.print(f"skipped {cmd.as_written}: toggle already pressed this run")
+            if assessment is not None:
+                assessment.cancel()
+            return
         if key:
             self._typed[key] = self._typed.get(key, 0) + 1
         self._turn_verbs.add(cmd.verb)

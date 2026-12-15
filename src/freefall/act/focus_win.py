@@ -52,6 +52,45 @@ def restore(hwnd: int, timeout_s: float = 0.5, settle_s: float = 0.1) -> bool:
     return _wait_front(hwnd, timeout_s, settle_s)
 
 
+class _Rect(ctypes.Structure):
+    _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long), ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+
+class _MonitorInfo(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_ulong), ("rcMonitor", _Rect), ("rcWork", _Rect), ("dwFlags", ctypes.c_ulong)]
+
+
+def fit_on_screen(hwnd: int, min_visible: float = 0.8) -> bool:
+    """Move a window that is mostly off its monitor back into the work area,
+    keeping its size (shrunk to fit). Seen live: Stremio came to the front
+    with only its title bar on screen, and the planner clicked another app.
+    True when the window was moved."""
+    user32 = ctypes.windll.user32
+    if not hwnd or user32.IsZoomed(hwnd) or user32.IsIconic(hwnd):
+        return False
+    r = _Rect()
+    if not user32.GetWindowRect(hwnd, ctypes.byref(r)):
+        return False
+    mon = user32.MonitorFromWindow(hwnd, 2)  # MONITOR_DEFAULTTONEAREST
+    mi = _MonitorInfo()
+    mi.cbSize = ctypes.sizeof(_MonitorInfo)
+    if not user32.GetMonitorInfoW(mon, ctypes.byref(mi)):
+        return False
+    w_ = mi.rcWork
+    width, height = r.right - r.left, r.bottom - r.top
+    if width <= 0 or height <= 0:
+        return False
+    vis_w = max(0, min(r.right, w_.right) - max(r.left, w_.left))
+    vis_h = max(0, min(r.bottom, w_.bottom) - max(r.top, w_.top))
+    if vis_w * vis_h >= min_visible * width * height:
+        return False
+    width, height = min(width, w_.right - w_.left), min(height, w_.bottom - w_.top)
+    x = w_.left + (w_.right - w_.left - width) // 2
+    y = w_.top + (w_.bottom - w_.top - height) // 2
+    SWP_NOZORDER, SWP_NOACTIVATE = 0x4, 0x10
+    return bool(user32.SetWindowPos(hwnd, 0, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE))
+
+
 def _wait_front(hwnd: int, timeout_s: float, settle_s: float) -> bool:
     user32 = ctypes.windll.user32
     end = time.monotonic() + timeout_s

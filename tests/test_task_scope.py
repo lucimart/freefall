@@ -155,10 +155,39 @@ def test_a_run_can_press_a_media_key_end_to_end(monkeypatch):
 
 def test_a_repeated_media_key_is_flagged_as_undoing_itself(monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
-    brain, provider, _, _ = make('press playpause\nopen "Stremio"\n',
+    brain, provider, backend, _ = make('press playpause\nopen "Stremio"\n',
                                  decider=FakeDecider({"risk": 0, "step_done": 0.1}), max_turns=3)
     monkeypatch.setattr("freefall.act.executor.open_name", lambda name: None)
     asyncio.run(brain.run("pausa y abre stremio"))
     ctx = provider.calls[2]["messages"][1].content
-    assert "press playpause toggles" in ctx and "Do not press it again" in ctx
+    assert "press playpause (skipped: already pressed this run, it toggles)" in ctx
+    assert sum(1 for e in backend.posted if e.key == "playpause" and e.kind == "key_down") == 1
     assert "open 'Stremio' 2 times" in ctx and "taskbar" in ctx
+
+def test_fit_on_screen_moves_a_window_that_is_mostly_off_screen(monkeypatch):
+    import ctypes as c
+
+    from freefall.act import focus_win
+
+    calls = {}
+
+    class U:
+        def IsZoomed(self, h): return 0
+        def IsIconic(self, h): return 0
+        def GetWindowRect(self, h, p):
+            r = c.cast(p, c.POINTER(focus_win._Rect)).contents
+            r.left, r.top, r.right, r.bottom = 230, 795, 1786, 1728  # seen live, 1080 high screen
+            return 1
+        def MonitorFromWindow(self, h, f): return 1
+        def GetMonitorInfoW(self, m, p):
+            mi = c.cast(p, c.POINTER(focus_win._MonitorInfo)).contents
+            mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom = 0, 0, 1920, 1032
+            return 1
+        def SetWindowPos(self, h, after, x, y, w, hh, flags):
+            calls["pos"] = (x, y, w, hh)
+            return 1
+
+    monkeypatch.setattr(c, "windll", types.SimpleNamespace(user32=U()), raising=False)
+    assert focus_win.fit_on_screen(7) is True
+    x, y, w, h = calls["pos"]
+    assert (w, h) == (1556, 933) and 0 <= y and y + h <= 1032 and 0 <= x and x + w <= 1920

@@ -221,9 +221,14 @@ def open_name(name: str) -> str | None:
             from . import focus_win
 
             ok = focus_win.restore(hwnd)
+            moved = ok and focus_win.fit_on_screen(hwnd)
+            if moved:
+                import time
+
+                time.sleep(0.2)  # let it redraw where the next screenshot will see it
             front = _foreground()
             print(f"open {name!r}: already running, window {hwnd:#x} brought forward={ok} "
-                  f"(front now {front:#x})", flush=True)
+                  f"moved on screen={moved} (front now {front:#x})", flush=True)
             if not ok:
                 return (f"{name} is running but Windows kept it in the background; click its icon in the "
                         "taskbar to bring it to the front")
