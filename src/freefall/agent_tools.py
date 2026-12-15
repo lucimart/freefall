@@ -23,6 +23,7 @@ from pathlib import Path
 
 MAX_READ_CHARS = 6000
 MAX_FILE_BYTES = 4 * 1024 * 1024
+MAX_DOCX_XML_BYTES = 2 * 1024 * 1024
 MAX_HITS = 8
 TEXT_EXT = {
     ".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".log", ".ini", ".cfg", ".toml", ".yaml", ".yml",
@@ -59,24 +60,62 @@ def _home() -> Path:
     return Path.home().resolve()
 
 
-def allowed_path(path: str | Path) -> Path | None:
-    """The resolved path when it may be read: a regular file inside the home
-    folder, outside blocked directories, not a secret, a text-like type."""
-    try:
-        p = Path(path).expanduser().resolve(strict=True)
-    except (OSError, RuntimeError):
+def _lexically_allowed(path: str | Path) -> Path | None:
+    """Checks that touch no filesystem: a local absolute path under home,
+    outside blocked directories, not a secret, a text-like type. UNC and
+    device paths are refused here, before anything could open them (Windows
+    would authenticate to a remote host, leaking the user's NTLM hash)."""
+    raw = str(path).strip()
+    if raw.startswith(("\\\\", "//")) or raw.startswith("\\??\\"):
         return None
+    p = Path(raw).expanduser()
     home = _home()
-    if p == home or home not in p.parents or not p.is_file():
+    if not p.is_absolute() or p.drive.lower() != home.drive.lower() or ".." in p.parts:
         return None
-    rel = p.relative_to(home)
-    if any(part.lower() in _BLOCKED_DIRS for part in rel.parts[:-1]):
+    norm = Path(os.path.normcase(str(p)))
+    home_norm = Path(os.path.normcase(str(home)))
+    if norm == home_norm or home_norm not in norm.parents:
+        return None
+    below_home = p.parts[len(home.parts):]  # same prefix as home, compared case-insensitively above
+    if any(part.lower() in _BLOCKED_DIRS for part in below_home[:-1]):
         return None
     if _SECRET_NAME.search(p.name) or p.suffix.lower() not in TEXT_EXT:
         return None
-    if p.stat().st_size > MAX_FILE_BYTES:
-        return None
     return p
+
+
+def allowed_path(path: str | Path) -> Path | None:
+    """The resolved path when it may be read: the lexical checks, then the
+    same checks again on the resolved target (a link must not lead out)."""
+    p = _lexically_allowed(path)
+    if p is None:
+        return None
+    try:
+        real = p.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    if _lexically_allowed(real) is None or not real.is_file() or real.stat().st_size > MAX_FILE_BYTES:
+        return None
+    return real
+
+
+# Secret-looking values are masked in everything handed to the planner (it
+# goes to a cloud model): file text, Notepad tabs and search snippets.
+_SECRET_VALUE = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|\Z)"
+    r"|\b(?:sk|pk|rk)-[A-Za-z0-9_\-]{16,}"
+    r"|\bapikey_[A-Za-z0-9_\-]{8,}"
+    r"|\bgh[pousr]_[A-Za-z0-9]{20,}"
+    r"|\bxox[abprs]-[A-Za-z0-9\-]{10,}"
+    r"|\bAKIA[0-9A-Z]{16}\b"
+    r"|\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"
+    r"|(?i:\b(?:password|passwd|pwd|contrase(?:ñ|n)a|clave|token|secret|api[_\- ]?key)\b\s*[:=]\s*)\S+",
+    re.S,
+)
+
+
+def mask_secrets(text: str) -> str:
+    return _SECRET_VALUE.sub("[secret hidden]", text)
 
 
 # ------------------------------------------------------------ Notepad tabs
@@ -152,6 +191,8 @@ def notepad_tabs() -> list[tuple[str, Path, str, str]]:
             continue
         if not text.strip():
             continue
+        if path and _lexically_allowed(path) is None:
+            continue  # a tab of a file read would refuse (a key, .env, outside home...)
         title = f"Notepad tab of {Path(path).name}" if path else "unsaved Notepad tab"
         out.append((f"notepad:{f.stem}", f, title, text))
     return out
@@ -222,8 +263,9 @@ def _snippet(text: str, words: list[str], width: int = 160) -> str:
 
 def _read_text(p: Path) -> str:
     if p.suffix.lower() == ".docx":
-        with zipfile.ZipFile(p) as z:
-            xml = z.read("word/document.xml").decode("utf-8", "replace")
+        with zipfile.ZipFile(p) as z, z.open("word/document.xml") as f:
+            # Bounded read: a small .docx can inflate to gigabytes.
+            xml = f.read(MAX_DOCX_XML_BYTES).decode("utf-8", "replace")
         xml = re.sub(r"</w:p>", "\n", xml)
         return re.sub(r"<[^>]+>", "", xml)
     data = p.read_bytes()[: MAX_READ_CHARS * 8]
@@ -242,7 +284,7 @@ def _read_text(p: Path) -> str:
     return text
 
 
-def search(query: str) -> str:
+def _search(query: str) -> str:
     words = _words(query)
     if not words:
         return f'search "{query}": give one or more words to look for'
@@ -264,7 +306,7 @@ def search(query: str) -> str:
     return f'search "{query}":\n' + "\n".join(h.line(n) for n, h in enumerate(hits, 1))
 
 
-def read(ref: str) -> str:
+def _read(ref: str) -> str:
     ref = ref.strip()
     if ref.startswith("notepad:"):
         for r, _, title, text in notepad_tabs():
@@ -281,3 +323,13 @@ def read(ref: str) -> str:
         return f'read "{ref}": could not read it ({type(exc).__name__})'
     more = "\n[... truncated]" if len(text) > MAX_READ_CHARS else ""
     return f'read "{ref}":\n{text[:MAX_READ_CHARS]}{more}'
+
+
+def search(query: str) -> str:
+    """Hits for `query`, with secret-looking values masked."""
+    return mask_secrets(_search(query))
+
+
+def read(ref: str) -> str:
+    """The text of a hit, with secret-looking values masked."""
+    return mask_secrets(_read(ref))

@@ -73,3 +73,49 @@ def test_a_successful_read_lifts_the_missing_content_check(monkeypatch):
     result = asyncio.run(brain.run("manda la lista"))
     assert result.status == "done"
     assert [e.text for e in backend.posted if e.kind == "unicode"] == ["leche, huevos"]
+
+
+def test_unc_and_device_paths_are_refused_before_any_filesystem_call(monkeypatch, tmp_path):
+    home = tmp_path.resolve()
+    monkeypatch.setattr(at, "_home", lambda: home)
+    touched = []
+    monkeypatch.setattr(at.Path, "resolve", lambda self, strict=False: touched.append(self) or self)
+    for ref in (r"\\attacker\share\x.txt", "//attacker/share/x.txt", r"\\?\C:\x.txt", r"\??\C:\x.txt",
+                "relative.txt", str(tmp_path / ".." / "x.txt")):
+        assert at.allowed_path(ref) is None
+    assert touched == []
+
+
+def test_secret_values_are_masked_in_tool_output(tmp_path, monkeypatch):
+    monkeypatch.setattr(at, "_home", lambda: tmp_path.resolve())
+    f = tmp_path / "notes.txt"
+    f.write_text("compra: leche\nDEEPSEEK sk-abcdefghijklmnopqrstuv\npassword = hunter2\n"
+                 "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n")
+    out = at.read(str(f))
+    assert "leche" in out
+    assert "sk-abcdef" not in out and "hunter2" not in out and "AAAA" not in out
+    assert out.count("[secret hidden]") == 3
+
+
+def test_notepad_tab_of_a_refused_file_is_skipped(monkeypatch, tmp_path):
+    monkeypatch.setattr(at, "_home", lambda: tmp_path.resolve())
+    tabs = tmp_path / "TabState"
+    tabs.mkdir()
+    (tabs / "a.bin").write_bytes(b"x")
+    (tabs / "b.bin").write_bytes(b"y")
+    monkeypatch.setattr(at, "NOTEPAD_TABS", tabs)
+    parsed = {b"x": (str(tmp_path / ".ssh" / "config.txt"), "Host secret"), b"y": (None, "leche")}
+    monkeypatch.setattr(at, "parse_tab_state", lambda b: parsed[b])
+    assert [t[3] for t in at.notepad_tabs()] == ["leche"]
+
+
+def test_docx_xml_is_read_with_a_bound(tmp_path, monkeypatch):
+    import zipfile
+
+    monkeypatch.setattr(at, "_home", lambda: tmp_path.resolve())
+    monkeypatch.setattr(at, "MAX_DOCX_XML_BYTES", 64)
+    p = tmp_path / "big.docx"
+    with zipfile.ZipFile(p, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("word/document.xml", "<w:p>" + "a" * 5_000_000 + "</w:p>")
+    assert p.stat().st_size < 100_000  # tiny on disk, 5 MB inflated
+    assert len(at._read_text(p)) <= 64
