@@ -115,6 +115,25 @@ class Printer:
         self.out.flush()
 
 
+def _dump_images(turn: int, images) -> None:
+    """Debug: FREEFALL_DUMP_FRAMES=<dir> saves what the planner sees each turn."""
+    import os
+    from pathlib import Path
+
+    out = os.environ.get("FREEFALL_DUMP_FRAMES")
+    if not out:
+        return
+    try:
+        d = Path(out)
+        d.mkdir(parents=True, exist_ok=True)
+        for i, img in enumerate(images):
+            data = getattr(img, "jpeg", None)
+            if data:
+                (d / f"turn{turn:02d}-{i}.jpg").write_bytes(data)
+    except OSError:
+        pass
+
+
 def _mono_to_session(clock: SessionClock, mono: float | None) -> float | None:
     return None if mono is None else clock.from_mono(mono)
 
@@ -566,6 +585,7 @@ class Brain:
         )
         self._log("turn", turn=turn, frame_seq=frame.seq, frame_t=frame.t, request_t=request_t, context=context,
                   elements=len(table) if table else 0)
+        _dump_images(turn, images)
 
         parser = LineParser(width=frame.width, height=frame.height, space=self.space, elements=table if table else None)
         queue: asyncio.Queue = asyncio.Queue()
