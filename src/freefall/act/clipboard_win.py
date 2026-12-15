@@ -64,7 +64,8 @@ def snapshot() -> tuple[bool, str | None]:
             if not fmt:
                 break
             formats.add(fmt)
-        if formats - _TEXT_FORMATS:
+        private = {_user32.RegisterClipboardFormatW(name) for name, _ in _PRIVATE_FORMATS}
+        if formats - _TEXT_FORMATS - private:
             return False, None
         if CF_UNICODETEXT not in formats:
             return True, None
@@ -80,25 +81,47 @@ def snapshot() -> tuple[bool, str | None]:
         _user32.CloseClipboard()
 
 
-def set_text(text: str | None) -> bool:
-    """Put `text` on the clipboard (None empties it)."""
+def _put(fmt: int, data: bytes) -> bool:
+    h = _kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+    if not h:
+        return False
+    p = _kernel32.GlobalLock(h)
+    ctypes.memmove(p, data, len(data))
+    _kernel32.GlobalUnlock(h)
+    if not _user32.SetClipboardData(fmt, h):
+        _kernel32.GlobalFree(h)
+        return False
+    return True  # the system owns h now
+
+
+def set_text(text: str | None, private: bool = True) -> bool:
+    """Put `text` on the clipboard (None empties it). `private` keeps it out of
+    clipboard history (Win+V), cloud clipboard sync and clipboard monitors."""
     if not _open():
         return False
     try:
         _user32.EmptyClipboard()
         if text is None:
             return True
-        data = ctypes.create_unicode_buffer(text)
-        size = ctypes.sizeof(data)
-        h = _kernel32.GlobalAlloc(GMEM_MOVEABLE, size)
-        if not h:
+        if not _put(CF_UNICODETEXT, (text + "\0").encode("utf-16-le")):
             return False
-        p = _kernel32.GlobalLock(h)
-        ctypes.memmove(p, data, size)
-        _kernel32.GlobalUnlock(h)
-        if not _user32.SetClipboardData(CF_UNICODETEXT, h):
-            _kernel32.GlobalFree(h)
-            return False
-        return True  # the system owns h now
+        if private:
+            zero = (0).to_bytes(4, "little")
+            for name, value in _PRIVATE_FORMATS:
+                fmt = _user32.RegisterClipboardFormatW(name)
+                if fmt:
+                    _put(fmt, value if value is not None else zero)
+        return True
     finally:
         _user32.CloseClipboard()
+
+
+# Documented opt-outs honoured by Windows clipboard history, cloud clipboard
+# and well-behaved clipboard managers.
+_PRIVATE_FORMATS = (
+    ("ExcludeClipboardContentFromMonitorProcessing", b"\0"),
+    ("CanIncludeInClipboardHistory", None),  # DWORD 0
+    ("CanUploadToCloudClipboard", None),  # DWORD 0
+)
+_user32.RegisterClipboardFormatW.argtypes = [wintypes.LPCWSTR]
+_user32.RegisterClipboardFormatW.restype = wintypes.UINT

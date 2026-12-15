@@ -182,3 +182,29 @@ def test_backend_factory_selects_by_platform():
 
     assert isinstance(make_input_backend(False), DryRunBackend)
     assert isinstance(make_input_backend(True), WindowsBackend)
+
+
+def test_key_typing_stops_mid_text_on_the_kill_switch(backend, monkeypatch):
+    from freefall.act.events import OSEvent
+
+    b, sent = backend
+    monkeypatch.setenv("FREEFALL_TYPE", "keys")
+    calls = iter([False, False, True])
+    b.should_stop = lambda: next(calls, True)
+    b.post(OSEvent("unicode", text="abcdef"))
+    assert len(sent) == 2  # two characters, then the kill switch
+
+
+def test_executor_wires_the_kill_switch_into_the_backend():
+    from freefall.act.executor import Executor
+    from freefall.clock import SessionClock
+    from freefall.safety.killswitch import KillSwitch
+
+    class B:
+        should_stop = staticmethod(lambda: False)
+
+    ks, b = KillSwitch(), B()
+    Executor(b, SessionClock(), ks, live=True)
+    assert b.should_stop() is False
+    ks.trigger("test")
+    assert b.should_stop() is True

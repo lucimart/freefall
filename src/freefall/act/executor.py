@@ -33,6 +33,10 @@ class Executor:
         self.killswitch = killswitch or KillSwitch()
         self.live = live
         self.held = HeldState()
+        if hasattr(backend, "should_stop"):
+            # Long key-by-key typing checks this between characters (the kill
+            # switch is a threading.Event set from the input hook thread).
+            backend.should_stop = lambda: self.killswitch.stopped
 
     async def execute(self, cmd: Command, frame: Frame | None) -> ExecResult:
         res = ExecResult(cmd)

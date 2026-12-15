@@ -228,10 +228,14 @@ class WindowsBackend:
             return
         raise ValueError(f"unknown event kind {e.kind}")
 
+    should_stop = staticmethod(lambda: False)  # the Executor wires the kill switch in
+
     def _type_keys(self, text: str, gap_s: float = 0.0) -> None:
         units = text.encode("utf-16-le")
         codes = [units[i] | (units[i + 1] << 8) for i in range(0, len(units), 2)]
         for c in codes:
+            if self.should_stop():
+                return  # the executor sees the kill switch before the next event
             self._dispatch([_key_input(scan=c, flags=KEYEVENTF_UNICODE),
                             _key_input(scan=c, flags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)])
             if gap_s:
@@ -259,5 +263,5 @@ class WindowsBackend:
         self._dispatch(self._vk_inputs(ctrl, True))
         time.sleep(PASTE_SETTLE_S)  # the app reads the clipboard while handling ctrl+v
         if cb.sequence() == ours:  # nobody copied anything since: safe to restore
-            cb.set_text(previous)
+            cb.set_text(previous, private=False)  # the user's own text, as it was
         return True
