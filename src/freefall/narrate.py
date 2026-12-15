@@ -24,6 +24,7 @@ Write what you would say now:
 - Never mention internals: turns, steps, verification, probabilities, commands, coordinates, models, "the screenshot".
 - Sound positive and natural, without fillers like "¡Claro!" or "Certainly".
 - If it did not work, say plainly what happened and the single most useful next thing.
+- Judge the result against the request, not against the agent's note: if what was done does not really fulfil it (a title sent instead of the content, the wrong place or person, a guess), say so honestly instead of claiming success.
 - Offer options to continue only when they clearly matter here: the request was ambiguous, the result is partial, or there is an obvious next step they would likely want. Otherwise offer nothing.
 - Earlier exchanges are context only: do not repeat them.
 - If the user has already been told everything (see "Already said"), reply with nothing but a dash: -"""
@@ -50,7 +51,10 @@ class RunStory:
         parts.append(f"How it ended: {_STATUS.get(self.status, self.status)}")
         if self.summary:
             parts.append(f"Agent's note: {self.summary}")
-        if self.error:
+        if self.error == "missing_content":
+            parts.append("Problem: the request needs content the user has not given (for example what the "
+                         "list or message should say). Nothing was written or sent. Ask for it in one short question.")
+        elif self.error:
             parts.append(f"Problem: {self.error}")
         if self.said:
             parts.append("Already said to the user: " + " | ".join(self.said[-3:]))

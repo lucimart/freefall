@@ -126,7 +126,8 @@ class TrayApp:
         self.tts_spec = tts or "off"
         self.speak = self.tts_spec != "off"
         self.speaker = None
-        self.history: list[tuple[str, str]] = []  # recent (request, reply), context for the narrator
+        # Recent (request, reply, typed text): context for the planner and the narrator.
+        self.history: list[tuple[str, str, str]] = []
         self.loop: asyncio.AbstractEventLoop | None = None
         self.overlay = None
         self.tray = None

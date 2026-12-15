@@ -609,7 +609,7 @@ async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confir
             return 2
         out(f"task: {task_text}")
         overlay.state("thinking")
-        result = await brain.run(task_text)
+        result = await brain.run(_with_context(task_text, history))
     except KeyboardInterrupt:
         killswitch.trigger("Ctrl+C")
         if own_overlay:
@@ -635,7 +635,8 @@ async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confir
         reply = await _narrate(cfg, result, task_text, getattr(brain, "said", []), history, ring.newest(), out)
     _overlay_result(overlay, result, close=own_overlay, dry_run=not live, failure=failure, reply=reply)
     if history is not None:
-        history.append((task_text, reply or failure or result.summary or ""))
+        typed = [t.command[len("type "):] for t in result.timings if t.command.startswith("type ")]
+        history.append((task_text, reply or failure or result.summary or "", " | ".join(typed)[:400]))
         del history[:-6]
     if speaker is not None and live:
         if reply:
@@ -672,6 +673,24 @@ async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confir
     return 0 if result.status in ok else 1
 
 
+def _with_context(task_text: str, history: list | None) -> str:
+    """The planner's task: the request plus the recent conversation, so "send
+    the list" can find the list typed two requests ago, or know it is missing."""
+    if not history:
+        return task_text
+    lines = ["Earlier in this conversation (context only, to resolve references such as "
+             "\"the list\" or \"that\"; do not redo these):"]
+    for entry in history[-4:]:
+        request, reply, typed = (tuple(entry) + ("", ""))[:3]
+        lines.append(f"- user asked: {request}")
+        if typed:
+            lines.append(f"  you typed: {typed}")
+        if reply:
+            lines.append(f"  you told the user: {reply}")
+    lines.append(f"Current request: {task_text}")
+    return "\n".join(lines)
+
+
 async def _narrate(cfg, result, task_text, said, history, frame, out) -> str | None:
     """Ask the narrator model for the spoken reply. None when it is off or fails."""
     import os
@@ -691,7 +710,7 @@ async def _narrate(cfg, result, task_text, said, history, frame, out) -> str | N
         said=list(said or []),
         actions=[t.command for t in result.timings if not t.command.split(" ", 1)[0] in skip],
         error=result.error,
-        history=list(history or []),
+        history=[(e[0], e[1]) for e in (history or [])],
     )
     t0 = time.perf_counter()
     try:

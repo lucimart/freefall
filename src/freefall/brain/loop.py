@@ -50,6 +50,10 @@ class BrainConfig:
     # whole task while the next planner turn starts; at or above this the task
     # ends verified and that turn's commands never run. None disables it.
     early_done_threshold: float | None = 0.8
+    # The first `type` of a run waits for a missing_content verdict (asked of
+    # the decider alongside turn 1); at or above this the run stops and asks
+    # the user for the content instead. None disables it.
+    missing_content_threshold: float | None = 0.6
     replan_check: bool | None = None  # default: on in live mode only
     replan_min_area: float = 0.02  # changes smaller than this share of the frame never trigger needs_replan
     show_events: bool = True
@@ -201,6 +205,8 @@ class Brain:
         self.timings: list[ActionTiming] = []
         self.extra_images: list[Frame] = []
         self.interrupted = asyncio.Event()
+        self._content_check: asyncio.Task | None = None
+        self._missing_content: float | None = None
         self.task_from_partial = False
         self._done_summary: str | None = None
         self._last_dispatch_t: float | None = None
@@ -358,6 +364,19 @@ class Brain:
             if assessment is not None:
                 assessment.cancel()
             return
+        if cmd.verb == "type" and self._content_check is not None:
+            p = await self._content_p()
+            if p is not None and p >= self.cfg.missing_content_threshold:
+                # The planner is about to write content the user never gave:
+                # stop this turn and ask instead of sending a guess.
+                self._missing_content = p
+                self.interrupted.set()
+                self.print(f"missing content p={p:.2f}: asking the user instead of typing")
+                self._log("missing_content", p=p, command=cmd.as_written)
+                self.confirmed.append(f"{cmd.as_written} (skipped: content missing, ask the user)")
+                if assessment is not None:
+                    assessment.cancel()
+                return
         self._turn_verbs.add(cmd.verb)
         if self.refuses(cmd):
             self._refuse(cmd, timing, assessment)
@@ -716,6 +735,17 @@ class Brain:
         # fill in clocks, and the loop waits for the screen to react itself.
         return n_cmds, stopped
 
+    async def _content_p(self) -> float | None:
+        """The missing_content verdict, awaited once (it ran alongside turn 1)."""
+        check, self._content_check = self._content_check, None
+        if check is None:
+            return None
+        try:
+            answers = await check
+        except Exception:
+            return None
+        return answers[0].probability if answers else None
+
     def _asked(self) -> bool:
         """This turn said something and did nothing else: no action, no wait,
         no pointing or inspecting, no done."""
@@ -859,6 +889,12 @@ class Brain:
         else:
             await self.ground_target(task, first)
         result = RunResult("max_turns")
+        self._missing_content = None
+        self._content_check = None
+        if self.decider is not None and self.cfg.missing_content_threshold is not None:
+            # Runs alongside turn 1; only a `type` waits for it (~200 ms).
+            self._content_check = asyncio.create_task(
+                self._decide([dq.missing_content()], text=task, images=[first]))
         turn = 0
         while turn < self.cfg.max_turns:
             if self.killswitch.stopped:
@@ -917,6 +953,11 @@ class Brain:
                 result.status, result.error = "error", f"{type(exc).__name__}: {str(exc)[:300]}"
                 break
             result.commands += n
+            if self._missing_content is not None:
+                self.interrupted.clear()
+                result.status, result.summary = "asked", ""
+                result.error = "missing_content"
+                break
             if stopped and self.killswitch.stopped:
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
                 break
@@ -965,6 +1006,9 @@ class Brain:
             # Let the screen react before the next observation.
             await self._settle()
         result.turns = turn
+        if self._content_check is not None:  # no `type` this run: the verdict is not needed
+            self._content_check.cancel()
+            self._content_check = None
         # Clocks still waiting for a screen change are not worth waiting for.
         for w in self._watchers:
             w.cancel()

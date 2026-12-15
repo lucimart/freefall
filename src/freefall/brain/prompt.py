@@ -40,6 +40,9 @@ task add "..." | task activate ID | task done ID
 done "summary"            (the whole task is complete)
 
 How to work:
+- Understand the request first. If it needs content you do not have (a list, a text, a file, "what we said before") and it is neither in the conversation context nor visible on screen, ask for it with say "..." and stop, without done. Never put a title or a placeholder where the content belongs.
+- If the request is ambiguous in a way that changes the result, or makes no sense, ask one short question with say instead of guessing.
+- Before anything that sends, posts or submits (return in a chat, a Send button), check that the text typed is exactly what the user wants delivered and to whom.
 - Start with the single most useful command immediately; speed matters.
 - Emit only the next few commands you are confident about (at most 6), then stop. You will get a fresh screenshot showing the result.
 - End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog).

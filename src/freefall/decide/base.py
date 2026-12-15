@@ -120,6 +120,21 @@ def risk(levels: int = 5) -> Question:
     )
 
 
+def missing_content() -> Question:
+    return Question(
+        name="missing_content",
+        kind="predicate",
+        instructions=(
+            "The text is a user's request to an agent that operates their computer, possibly "
+            "after earlier conversation. Does the request ask the agent to write, send, post or "
+            "fill in some content (a message, a list, a note, an answer) whose actual content is "
+            "NOT given in the request, NOT in the earlier conversation and NOT readable on the "
+            "screenshot, so the agent would have to invent or guess what to write? Answer no when "
+            "the content is stated or visible, or when the request involves no content to write."
+        ),
+    )
+
+
 def needs_replan() -> Question:
     return Question(
         name="needs_replan",
