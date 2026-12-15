@@ -207,6 +207,8 @@ class Brain:
         self.interrupted = asyncio.Event()
         self.conversation = ""
         self.tool_results: list[str] = []
+        self._typed: dict[str, int] = {}  # text -> times typed this run
+        self._repeat_warned: set[str] = set()
         self._content_check: asyncio.Task | None = None
         self._missing_content: float | None = None
         self.task_from_partial = False
@@ -379,6 +381,9 @@ class Brain:
                 if assessment is not None:
                     assessment.cancel()
                 return
+        if cmd.verb == "type":
+            text = cmd.args.get("text", "")
+            self._typed[text] = self._typed.get(text, 0) + 1
         self._turn_verbs.add(cmd.verb)
         if self.refuses(cmd):
             self._refuse(cmd, timing, assessment)
@@ -736,6 +741,16 @@ class Brain:
             input_tokens=getattr(pt, "input_tokens", None),
             output_tokens=getattr(pt, "output_tokens", None),
         )
+        for text, n in self._typed.items():
+            if n >= 2 and text not in self._repeat_warned:
+                # Seen live: the same search typed 6 turns in a row while the
+                # results never got looked at.
+                self._repeat_warned.add(text)
+                self.feedback.append(
+                    f"You have typed {text!r} {n} times this run. Typing it again will not change anything: "
+                    "read the screenshot (the result may already be there, or still loading: wait), act on what "
+                    "you see, or use say to tell the user what blocks you."
+                )
         if n_cmds == 0:
             self.feedback.append("Your last reply had no valid command lines. Reply with commands only.")
             if parser.prose:
@@ -930,6 +945,8 @@ class Brain:
             await self.ground_target(task, first)
         result = RunResult("max_turns")
         self.tool_results = []
+        self._typed: dict[str, int] = {}
+        self._repeat_warned: set[str] = set()
         self._missing_content = None
         self._content_check = None
         if self.decider is not None and self.cfg.missing_content_threshold is not None:

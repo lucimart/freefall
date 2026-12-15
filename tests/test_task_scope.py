@@ -6,6 +6,7 @@ import types
 
 import pytest
 
+from freefall.decide.fake import FakeDecider
 from test_brain import make
 
 
@@ -58,3 +59,12 @@ def test_confirm_skips_the_action_when_focus_cannot_return(tray, monkeypatch):
     monkeypatch.setattr("freefall.commands.describe_command", lambda c: "type")
     fake.restore = lambda hwnd: False
     assert asyncio.run(confirm(self, cmd, verdict)) is False
+
+
+def test_typing_the_same_text_twice_tells_the_planner_to_look_instead():
+    script = 'click 10 10\ntype "101 dalmatians"\npress return\n'
+    brain, provider, _, _ = make(script, decider=FakeDecider({"risk": 0, "step_done": 0.1}), max_turns=3)
+    asyncio.run(brain.run("busca 101 dalmatas"))
+    contexts = [c["messages"][1].content for c in provider.calls]
+    assert "typed '101 dalmatians'" not in contexts[1]
+    assert "typed '101 dalmatians' 2 times" in contexts[2]

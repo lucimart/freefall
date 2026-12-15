@@ -1,4 +1,4 @@
-﻿"""`open "Name"` resolution on Windows: names only, no launch in these tests."""
+"""`open "Name"` resolution on Windows: names only, no launch in these tests."""
 import os
 from pathlib import Path
 
@@ -7,7 +7,7 @@ from freefall.act import open_win
 
 def _fake(monkeypatch, shortcuts=(), apps=(), exes=()):
     monkeypatch.setattr(open_win, "_start_menu_shortcuts", lambda: [(s.lower(), Path(f"C:/sm/{s}.lnk")) for s in shortcuts])
-    monkeypatch.setattr(open_win, "_start_apps", lambda: [(a.lower(), f"{a}!App") for a in apps])
+    monkeypatch.setattr(open_win, "_start_apps", lambda refresh=False: [(a.lower(), f"{a}!App") for a in apps])
     monkeypatch.setattr(open_win.shutil, "which", lambda n, path=None: f"C:/bin/{n}" if n.removesuffix(".exe") in exes else None)
 
 
@@ -38,7 +38,7 @@ def test_paths_urls_and_arguments_are_refused(monkeypatch):
 
 def test_an_exe_planted_in_the_working_directory_is_never_picked(monkeypatch, tmp_path):
     monkeypatch.setattr(open_win, "_start_menu_shortcuts", lambda: [])
-    monkeypatch.setattr(open_win, "_start_apps", lambda: [])
+    monkeypatch.setattr(open_win, "_start_apps", lambda refresh=False: [])
     (tmp_path / "plantedtool.exe").write_bytes(b"MZ")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PATH", os.pathsep.join([".", "", str(tmp_path)]))
@@ -76,3 +76,31 @@ def test_open_waits_for_the_new_window_before_returning(monkeypatch):
     assert open_win.open_name("Calculator") is None
     assert launched == [["explorer.exe", "shell:AppsFolder\\Calculator!App"]]
     assert waited == [111]
+
+
+def test_a_misheard_app_name_opens_the_close_match(monkeypatch):
+    _fake(monkeypatch, shortcuts=["Stremio", "Telegram"], apps=["Calculator"])
+    assert open_win.resolve("Extremio") == ("shortcut", str(Path("C:/sm/Stremio.lnk")))
+    assert open_win.resolve("Telegran")[1].endswith("Telegram.lnk")
+    assert open_win.resolve("Calculadora") == ("appid", "Calculator!App")
+
+
+def test_fuzzy_refuses_far_or_tied_names(monkeypatch):
+    _fake(monkeypatch, shortcuts=["Notion", "Motion"])
+    assert open_win.resolve("Lotion") is None  # equally close to both
+    assert open_win.resolve("Photoshop") is None
+
+def test_no_close_match_lists_candidates_for_the_planner(monkeypatch):
+    _fake(monkeypatch, shortcuts=["Spotify", "Putty"], apps=["WhatsApp"])
+    monkeypatch.setattr(open_win.sys, "platform", "win32")
+    err = open_win.open_name("Guasap")
+    assert err and '"whatsapp"' in err and "misheard" in err
+    assert open_win.candidates("Spotyfi")[0] == "spotify"
+
+
+def test_a_miss_rereads_the_installed_apps(monkeypatch):
+    lists = [[], [("stremio", "Stremio!App")]]
+    monkeypatch.setattr(open_win, "_start_menu_shortcuts", lambda: [])
+    monkeypatch.setattr(open_win, "_start_apps", lambda refresh=False: lists[1] if refresh else lists[0])
+    monkeypatch.setattr(open_win.shutil, "which", lambda n, path=None: None)
+    assert open_win.resolve("Stremio") == ("appid", "Stremio!App")

@@ -62,10 +62,20 @@ def _start_menu_shortcuts() -> list[tuple[str, Path]]:
     return out
 
 
-def _start_apps() -> list[tuple[str, str]]:
-    """(lowercase name, AppUserModelID) from Get-StartApps, cached per process."""
-    global _apps_cache
+APPS_TTL_S = 600.0
+_apps_at = 0.0
+
+
+def _start_apps(refresh: bool = False) -> list[tuple[str, str]]:
+    """(lowercase name, AppUserModelID) from Get-StartApps. Cached, but the
+    tray runs for days: refreshed after APPS_TTL_S, or on demand after a miss."""
+    global _apps_cache, _apps_at
+    import time
+
+    if refresh or time.monotonic() - _apps_at > APPS_TTL_S:
+        _apps_cache = None
     if _apps_cache is None:
+        _apps_at = time.monotonic()
         try:
             raw = subprocess.run(
                 ["powershell", "-NoProfile", "-NonInteractive", "-Command",
@@ -96,6 +106,23 @@ def _pick(name: str, entries):
     return None
 
 
+FUZZY_CUTOFF = 0.75
+
+
+def _fuzzy(name: str, entries):
+    """A misheard name ("extremio" for Stremio): the single close match, None
+    when nothing is close or two names are equally close."""
+    import difflib
+
+    scored = sorted(((difflib.SequenceMatcher(None, name, e[0]).ratio(), e) for e in entries),
+                    key=lambda s: s[0], reverse=True)
+    if not scored or scored[0][0] < FUZZY_CUTOFF:
+        return None
+    if len(scored) > 1 and scored[1][0] >= scored[0][0] - 0.02 and scored[1][1][0] != scored[0][1][0]:
+        return None
+    return scored[0][1]
+
+
 def resolve(name: str) -> tuple[str, str] | None:
     """('folder'|'shortcut'|'appid'|'exe', target) or None. Never launches."""
     n = _norm(name)
@@ -103,7 +130,8 @@ def resolve(name: str) -> tuple[str, str] | None:
         return None
     if n in KNOWN_FOLDERS:
         return "folder", str(Path.home() / KNOWN_FOLDERS[n])
-    hit = _pick(n, _start_menu_shortcuts())
+    shortcuts = _start_menu_shortcuts()  # read fresh every time
+    hit = _pick(n, shortcuts)
     if hit:
         return "shortcut", str(hit[1])
     hit = _pick(n, _start_apps())
@@ -112,7 +140,26 @@ def resolve(name: str) -> tuple[str, str] | None:
     exe = _which_on_path(n) if " " not in n else None
     if exe:
         return "exe", exe
+    # Speech-to-text mishears app names; a close spelling is the app meant.
+    hit = _fuzzy(n, shortcuts)
+    if hit:
+        return "shortcut", str(hit[1])
+    apps = _start_apps(refresh=True)  # maybe installed since the list was read
+    hit = _pick(n, apps) or _fuzzy(n, apps)
+    if hit:
+        return "appid", hit[1]
     return None
+
+
+def candidates(name: str, limit: int = 5, cutoff: float = 0.45) -> list[str]:
+    """Installed app names closest to `name`, for the planner to choose from
+    when nothing matched well enough to open on its own."""
+    import difflib
+
+    n = _norm(name)
+    names = {s for s, _ in _start_menu_shortcuts()} | {a for a, _ in _start_apps()}
+    scored = sorted(((difflib.SequenceMatcher(None, n, x).ratio(), x) for x in names), reverse=True)
+    return [x for r, x in scored[:limit] if r >= cutoff]
 
 
 def _which_on_path(name: str) -> str | None:
@@ -139,6 +186,12 @@ def open_name(name: str) -> str | None:
         return "open on this OS needs the Freefall app client"
     target = resolve(name)
     if target is None:
+        close = candidates(name) if not _BAD.search(_norm(name)) else []
+        if close:
+            # The name was probably misheard: let the planner pick the app meant.
+            listed = ", ".join(f'"{c}"' for c in close)
+            return (f'no app called "{name}"; the request may have been misheard. Installed apps with close '
+                    f'names: {listed}. If one is clearly what the user meant, open it; otherwise ask the user.')
         return f'no app or folder called "{name}" was found; try the Start menu (press win, type the name, press return)'
     kind, value = target
     before = _foreground()
