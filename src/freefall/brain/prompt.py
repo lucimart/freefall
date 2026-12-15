@@ -11,7 +11,6 @@ _MAC_SHORTCUTS = """- To launch or switch to an app, write open "App Name" (it w
 _WINDOWS_SHORTCUTS = """- To launch or switch to an app, write open "App Name" first, even when a browser is in front and even if the name looks misspelled: open finds installed apps by close spelling and lists the nearest names when it fails. Never search the web for an app, and never download or install software unless the user asked for that.
 - To pause or resume what is playing (a video in any browser tab, even one not in front, or Spotify), press playpause: it reaches the media directly, no need to find the tab or window. nexttrack and previoustrack skip.
 - The Front window line names the app your keys reach and its keyboard focus. Before type, make sure that app is the one the task needs; if the focus is not a text field, click the field first.
-- type #N clicks the field and types at the caret: text already in it stays. To replace old text (a search box), write press #N, press ctrl+a, then type the new text.
 - Press win to open Start, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps.
 - Write several lines as one type per line with press return between them; a type containing \\n needs the user's confirmation.
 - Use ctrl+c and ctrl+v for the clipboard. Delete removes the next character, backspace the previous one.
@@ -89,6 +88,9 @@ focus #N                  (focus element #N)
 """
 
 
+_WINDOWS_ELEMENT_NOTE = """- type #N clicks the field and types at the caret: text already in it stays. To replace old text (a search box), write press #N, press ctrl+a, then type the new text.
+"""
+
 GUIDE_PROMPT = """You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.
 
 Reply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.
@@ -132,7 +134,11 @@ def system_prompt(space: str = "pixels", *, pointer: bool = False, elements: boo
             prompt = prompt.replace("radius R around X Y", "radius R (on the grid) around X Y")
     if guide:
         return prompt + (GUIDE_ELEMENT_PROMPT if elements else "")
-    return prompt + (ELEMENT_PROMPT if elements else "") + (POINT_PROMPT if pointer else "")
+    if elements and sys.platform == "win32":
+        prompt += ELEMENT_PROMPT + _WINDOWS_ELEMENT_NOTE
+    elif elements:
+        prompt += ELEMENT_PROMPT
+    return prompt + (POINT_PROMPT if pointer else "")
 
 
 def build_context(

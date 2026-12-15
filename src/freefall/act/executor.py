@@ -26,7 +26,7 @@ class ExecResult:
     error: str | None = None
 
 
-TEXT_ROLES = {"edit", "combobox", "document", "textfield", "textarea", "searchfield"}
+FOCUS_ROLES = {"edit", "combobox", "textfield", "textarea", "searchfield"}
 
 
 def element_events(cmd: Command, mapping: Mapping | None, held: HeldState) -> list[OSEvent]:
@@ -34,8 +34,9 @@ def element_events(cmd: Command, mapping: Mapping | None, held: HeldState) -> li
     centre (in the screenshot the table was read for), then the text."""
     el = cmd.args["element"]
     role = str(el.get("role") or "").lower()
-    if cmd.verb == "el_focus" and role not in TEXT_ROLES:
-        raise ValueError(f"focus #{cmd.args['el']} works on text fields here; use press #{cmd.args['el']}")
+    if cmd.verb == "el_focus" and (role not in FOCUS_ROLES or el.get("enabled") is False):
+        # Focus is a click here: on anything but an enabled text field it would press it.
+        raise ValueError(f"focus #{cmd.args['el']} works on enabled text fields here; use press #{cmd.args['el']}")
     cx, cy = el["x"] + el["w"] // 2, el["y"] + el["h"] // 2
     evs = plan_events(Command("click", {"x": cx, "y": cy}, f"click {cx} {cy}"), mapping, held)
     if cmd.verb == "el_type":

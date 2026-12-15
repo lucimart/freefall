@@ -94,6 +94,15 @@ CHECK_VERBS = {"click", "double", "drag", "type", "press", "el_press", "el_type"
 TEXT_VERBS = {"type", "el_type"}
 
 
+def _local_table(cmd: Command) -> bool:
+    """An element command on a table read by the brain (act.elements_win),
+    not sent by a client that limits itself to one target app."""
+    return str(cmd.args.get("table") or "").startswith(LOCAL_TABLE_PREFIX)
+
+
+LOCAL_TABLE_PREFIX = "win-uia-"  # only ever makes the gate stricter
+
+
 @dataclass
 class Verdict:
     action: str  # allow | confirm | deny
@@ -159,6 +168,8 @@ class SafetyGate:
     def needs_risk_check(self, cmd: Command) -> bool:
         if self.mode != "off" and cmd.verb == "hold" and cmd.args.get("key") == "mouse":
             return True  # a button press, same risk as a click
+        if self.mode != "off" and cmd.verb == "el_focus" and _local_table(cmd):
+            return True  # on Windows focus #N is a click at the element (act.executor.element_events)
         if self.mode == "off" or cmd.verb not in CHECK_VERBS:
             return False
         if cmd.verb == "press":
@@ -195,7 +206,10 @@ class SafetyGate:
             # every element step ask. A pixel click, `press return` or plain
             # typing says nothing about its target: then the task decides,
             # so a click that may hit Send or Pay in a send/pay task asks.
-            answers = await self.fallback.decide([question], text=action if what else text)
+            # Names in a table the brain read itself (Windows UI Automation)
+            # come from any app or web page, which can name a "Delete" button
+            # "Cancel": the task decides too, as for a pixel click.
+            answers = await self.fallback.decide([question], text=action if what and not _local_table(cmd) else text)
             backend = backend or "local"
         ms = (time.perf_counter() - t0) * 1000
         return normalized_score(answers[0], self.levels), ms, backend

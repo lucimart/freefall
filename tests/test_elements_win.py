@@ -121,3 +121,36 @@ def test_a_dry_run_reads_no_elements():
     brain.elements = WinElementSource(front(), read=lambda h: pytest.fail("read the desktop in a dry run"))
     asyncio.run(brain.run("test"))
     assert "Elements (" not in provider.calls[0]["messages"][1].content
+
+
+def test_focus_on_a_local_table_is_risk_checked_like_a_click():
+    from freefall.safety.gate import SafetyGate
+
+    gate = SafetyGate()
+    el = {"role": "edit", "x": 0, "y": 0, "w": 10, "h": 10}
+    local = Command("el_focus", {"el": 1, "element": el, "table": "win-uia-3"}, "focus #1")
+    client = Command("el_focus", {"el": 1, "element": el, "table": "mac-7"}, "focus #1")
+    assert gate.needs_risk_check(local) and not gate.needs_risk_check(client)
+
+
+def test_focus_on_a_disabled_field_is_refused():
+    el = {"role": "edit", "x": 0, "y": 0, "w": 10, "h": 10, "enabled": False}
+    with pytest.raises(ValueError):
+        element_events(Command("el_focus", {"el": 2, "element": el}, "focus #2"), M, HeldState())
+
+
+def test_without_a_decider_a_local_element_name_cannot_lower_the_risk(monkeypatch):
+    from freefall.safety.gate import SafetyGate
+
+    gate = SafetyGate()
+    seen = []
+
+    async def decide(questions, *, text, images=()):
+        seen.append(text)
+        return await type(gate.fallback).decide(gate.fallback, questions, text=text, images=images)
+
+    monkeypatch.setattr(gate.fallback, "decide", decide)
+    el = {"role": "button", "x": 0, "y": 0, "w": 10, "h": 10, "title": "Cancelar"}
+    cmd = Command("el_press", {"el": 1, "element": el, "table": "win-uia-1"}, "press #1")
+    asyncio.run(gate.risk(cmd, None, "Task: borra mi cuenta"))
+    assert "borra mi cuenta" in seen[-1]  # the task is read, not only the page's own name for the button

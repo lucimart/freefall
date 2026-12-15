@@ -29,6 +29,7 @@ from .front_win import (
     CONTROL_TYPES, _VARIANT, _get_bstr, _get_int, _method, _release, _with_uia,
 )
 from .mapping import Mapping
+from ..safety.gate import LOCAL_TABLE_PREFIX
 
 READ_TIMEOUT_S = 1.0  # a large web page can take a while; the turn will not wait longer
 
@@ -177,7 +178,7 @@ def read_elements(hwnd: int, limit: int = MAX_READ, onscreen_only: bool = True) 
 
 
 def build_table(raw: list[dict], mapping: Mapping, frame_seq: int, window: tuple[int, int, int, int] | None = None,
-                table_id: str = "uia") -> ElementTable:
+                table_id: str = LOCAL_TABLE_PREFIX) -> ElementTable:
     """A prompt table from read_elements() output, in screenshot pixels.
 
     Kept: elements whose centre is on the screenshot (and inside the front
@@ -258,7 +259,7 @@ class WinElementSource:
                 return None
             raw = self.read(info.hwnd)
             self.last_ms = (time.perf_counter() - t0) * 1000
-            return build_table(raw, mapping, seq, window=info.rect, table_id=f"uia{next(self._ids)}")
+            return build_table(raw, mapping, seq, window=info.rect, table_id=f"{LOCAL_TABLE_PREFIX}{next(self._ids)}")
 
         try:
             table = await asyncio.wait_for(asyncio.to_thread(read), timeout or self.timeout_s)
