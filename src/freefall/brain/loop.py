@@ -916,7 +916,10 @@ class Brain:
     async def _run(self, task: str) -> RunResult:
         self.task = task
         start = self.clock.now()
-        if self.tasks.active() is None:
+        active = self.tasks.active()
+        if active is None or active.title != task:
+            # A new request is the active task; a stale one from an earlier run
+            # (and its notes) must not steer this one.
             self.tasks.add(task, activate=True)
         first = await self.ring.wait_first(timeout=5.0)
         if first is None:

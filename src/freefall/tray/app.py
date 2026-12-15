@@ -263,14 +263,25 @@ class TrayApp:
         from ..commands import describe_command
         from .dialogs import ask_yes_no
 
+        target = 0
+        if sys.platform == "win32":
+            from ..act import focus_win
+
+            target = focus_win.foreground()
         self.overlay.confirming = True
         try:
-            return await asyncio.to_thread(
+            ok = await asyncio.to_thread(
                 ask_yes_no, "Freefall: confirm",
                 f"Freefall wants to: {describe_command(cmd)}\n\nWhy it asks: {verdict.reason}",
             )
         finally:
             self.overlay.confirming = False
+        # The dialog took the foreground; give it back before the confirmed
+        # input runs, or the keys land in whatever window Windows picked.
+        if ok and target and not await asyncio.to_thread(focus_win.restore, target):
+            print("confirm: could not give focus back to the target window, skipping the action", flush=True)
+            return False
+        return ok
 
     async def _run_task(self, text: str, previous: asyncio.Task | None) -> None:
         from ..cli import _config_from_args, _run_async, build_parser

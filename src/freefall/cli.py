@@ -668,6 +668,9 @@ async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confir
           f"encode {cs['encode_ms']} ms" + (f", errors {cs['errors']} ({capturer.last_error})" if cs["errors"] else ""))
     print(f"log: {tele.path}")
     tele.close()
+    finished = tasks.active()
+    if finished is not None and finished.title == task_text:
+        tasks.done(finished.id)  # one-shot run: its task ends with it
     tasks.close()
     ok = {"done", "asked", "max_turns"} | ({"unverified"} if not live else set())  # dry-run cannot verify
     return 0 if result.status in ok else 1
