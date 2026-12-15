@@ -108,3 +108,12 @@ def test_frames_go_to_one_folder_per_run_and_old_runs_are_pruned(tmp_path, monke
     assert (tmp_path / "run-c" / "turn01-0.jpg").read_bytes() == b"\xff\xd8x"
     loop._dump_images(1, [img], "../escape")
     assert not (tmp_path.parent / "escape").exists()
+
+def test_the_plaintext_history_of_an_older_version_is_removed(tmp_path):
+    from freefall.tray.app import drop_legacy_history
+
+    (tmp_path / "history.json").write_text('{"entries": [["secreto", "", ""]]}', encoding="utf-8")
+    (tmp_path / "history.tmp").write_text("partial", encoding="utf-8")
+    (tmp_path / "history.bin").write_bytes(b"sealed")
+    drop_legacy_history(tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["history.bin"]

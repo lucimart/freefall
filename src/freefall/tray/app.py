@@ -136,6 +136,16 @@ def _unseal(data: bytes) -> bytes:
     return dpapi.unprotect(data)
 
 
+def drop_legacy_history(folder: Path) -> None:
+    """66660b6 saved the conversation as plaintext history.json; a failed
+    save can leave history.tmp behind. Neither is ever read again."""
+    for name in ("history.json", "history.tmp"):
+        try:
+            (folder / name).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def load_history(path: Path, now: float | None = None) -> list[tuple[str, str, str]]:
     """The recent conversation saved by the previous tray, if it is fresh.
     A stale or unreadable file is deleted."""
@@ -183,6 +193,7 @@ class TrayApp:
         # Recent (request, reply, typed text): context for the planner and the narrator.
         # Saved after each request, so a restart mid-conversation keeps it.
         self.history_path = _data_dir() / HISTORY_FILE
+        drop_legacy_history(_data_dir())
         self.history: list[tuple[str, str, str]] = load_history(self.history_path)
         self.loop: asyncio.AbstractEventLoop | None = None
         self.overlay = None
