@@ -212,8 +212,69 @@ def open_name(name: str) -> str | None:
         return f"could not open {name}: {exc}"
     # The model often types right after `open`: hold the next command until the
     # new window has the focus, or keys land in whatever window was in front.
-    _wait_new_foreground(before)
+    if not _wait_new_foreground(before) and kind != "folder":
+        # Already running: a second launch of a single-instance app (Stremio,
+        # Telegram) only pings the first one, and Windows will not let it take
+        # the foreground. Bring its window forward ourselves.
+        hwnd = find_app_window(name, value)
+        if hwnd:
+            from . import focus_win
+
+            focus_win.restore(hwnd)
     return None
+
+
+def _app_key(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def find_app_window(name: str, target: str = "") -> int:
+    """The top visible window whose process executable matches the app name
+    (stremio-shell-ng.exe for "Stremio"), else one titled exactly like it.
+    Matching the executable, not the title, keeps a browser tab called
+    "Stremio - Freedom to stream" from being picked."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    keys = {k for k in (_app_key(_norm(name)), _app_key(Path(target).stem) if target else "") if len(k) >= 3}
+    if not keys:
+        return 0
+    by_exe: list[int] = []
+    by_title: list[int] = []
+
+    def exe_of(hwnd: int) -> str:
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        h = kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return ""
+        try:
+            buf = ctypes.create_unicode_buffer(520)
+            size = wintypes.DWORD(len(buf))
+            ok = kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size))
+            return Path(buf.value).stem if ok else ""
+        finally:
+            kernel32.CloseHandle(h)
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(hwnd, _):
+        if not user32.IsWindowVisible(hwnd) or user32.GetWindow(hwnd, 4):  # GW_OWNER: skip owned popups
+            return True
+        n = user32.GetWindowTextLengthW(hwnd)
+        if n <= 0:
+            return True
+        title = ctypes.create_unicode_buffer(n + 1)
+        user32.GetWindowTextW(hwnd, title, n + 1)
+        exe = _app_key(exe_of(hwnd))
+        if exe and any(k in exe for k in keys):
+            by_exe.append(hwnd)
+        elif _app_key(title.value) in keys:
+            by_title.append(hwnd)
+        return True
+
+    user32.EnumWindows(visit, 0)  # top of the z-order first
+    return (by_exe or by_title or [0])[0]
 
 
 def _foreground() -> int:

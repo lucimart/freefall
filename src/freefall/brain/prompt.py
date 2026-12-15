@@ -9,6 +9,7 @@ _MAC_SHORTCUTS = """- To launch or switch to an app, write open "App Name" (it w
 - Prefer keyboard shortcuts: cmd+l focuses a browser address bar, cmd+t opens a new tab.
 - Use app menus by keyboard, never by clicking the menu bar (in drive mode that click is refused): press the item's shortcut (cmd+o, cmd+s, cmd+,), or press cmd+shift+/ to search the Help menu, type the item name, then press down and return."""
 _WINDOWS_SHORTCUTS = """- To launch or switch to an app, write open "App Name" first, even when a browser is in front and even if the name looks misspelled: open finds installed apps by close spelling and lists the nearest names when it fails. Never search the web for an app, and never download or install software unless the user asked for that.
+- To pause or resume what is playing (a video in any browser tab, even one not in front, or Spotify), press playpause: it reaches the media directly, no need to find the tab or window. nexttrack and previoustrack skip.
 - Press win to open Start, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps.
 - Write several lines as one type per line with press return between them; a type containing \\n needs the user's confirmation.
 - Use ctrl+c and ctrl+v for the clipboard. Delete removes the next character, backspace the previous one.

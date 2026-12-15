@@ -44,6 +44,15 @@ ALIASES: dict[str, str] = {
     "backtick": "`", "grave": "`", "plus": "+",
 }
 
+# Media keys exist only in the Windows backend (macOS sends them as system
+# events, not key codes): accepted by the parser on Windows only.
+WINDOWS_ONLY_KEYS = frozenset({"playpause", "nexttrack", "previoustrack", "stopmedia"})
+ALIASES.update({
+    "mediaplaypause": "playpause", "play": "playpause", "pause": "playpause", "play/pause": "playpause",
+    "medianexttrack": "nexttrack", "next": "nexttrack", "mediaprevioustrack": "previoustrack",
+    "previous": "previoustrack", "prev": "previoustrack", "mediastop": "stopmedia",
+})
+
 MODIFIER_FLAGS: dict[str, int] = {
     "shift": 0x00020000,
     "control": 0x00040000,
@@ -71,6 +80,8 @@ def normalize_key(name: str) -> str | None:
     if sys.platform == "win32" and k == "delete":
         return "forwarddelete"
     k = ALIASES.get(k, k)
+    if k in WINDOWS_ONLY_KEYS:
+        return k if sys.platform == "win32" else None
     return k if k in KEY_CODES else None
 
 

@@ -117,3 +117,31 @@ def test_the_plaintext_history_of_an_older_version_is_removed(tmp_path):
     (tmp_path / "history.bin").write_bytes(b"sealed")
     drop_legacy_history(tmp_path)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["history.bin"]
+
+def test_media_keys_are_windows_keys_with_their_virtual_codes(monkeypatch):
+    import sys
+
+    from freefall.act import keys
+    from freefall.act.windows import EXTENDED_VKS, VK_NAMES
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert keys.parse_combo("playpause") == ["playpause"]
+    assert keys.normalize_key("pause") == "playpause"
+    assert VK_NAMES["playpause"] == 0xB3 and 0xB3 in EXTENDED_VKS
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert keys.normalize_key("playpause") is None  # no Quartz key code for it
+
+
+def test_open_brings_an_already_running_app_forward(monkeypatch):
+    from freefall.act import focus_win, open_win
+
+    monkeypatch.setattr(open_win.sys, "platform", "win32")
+    monkeypatch.setattr(open_win, "resolve", lambda n: ("shortcut", "C:/sm/Stremio.lnk"))
+    monkeypatch.setattr(open_win.os, "startfile", lambda p: None, raising=False)
+    monkeypatch.setattr(open_win, "_foreground", lambda: 1)
+    monkeypatch.setattr(open_win, "_wait_new_foreground", lambda before: False)  # nothing new came up
+    monkeypatch.setattr(open_win, "find_app_window", lambda name, target="": 4242)
+    restored = []
+    monkeypatch.setattr(focus_win, "restore", lambda h: restored.append(h) or True)
+    assert open_win.open_name("Stremio") is None
+    assert restored == [4242]
