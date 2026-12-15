@@ -295,6 +295,22 @@ class TrayApp:
             return
         self.overlay.state("listening")
         self._refresh_tray("listening")
+        if hasattr(self.stt, "hotwords"):
+            # Ready before the user lets go: reading windows and the Start
+            # menu list takes from a few ms to a second (first time).
+            threading.Thread(target=self._refresh_hotwords, name="stt-hotwords", daemon=True).start()
+
+    def _refresh_hotwords(self) -> None:
+        from ..audio import vocab
+
+        try:
+            words = vocab.current()
+        except Exception as exc:  # a vocabulary is a hint, never a reason to fail
+            print(f"hotwords unavailable: {type(exc).__name__}", flush=True)
+            return
+        if self.stt is not None and words != getattr(self.stt, "hotwords", None):
+            self.stt.hotwords = words
+            print(f"hotwords: {words}", flush=True)
 
     def _ptt_up(self) -> None:
         if not self.recorder.recording:
@@ -397,6 +413,8 @@ class TrayApp:
             self.stt = make_stt(self.stt_spec, Config())
             if hasattr(self.stt, "preload"):
                 self.stt.preload()
+            if hasattr(self.stt, "hotwords"):
+                self._refresh_hotwords()  # warms the Start menu list for the first utterance
             print(f"speech-to-text ready: {self.stt.name} ({getattr(self.stt, 'device', 'remote')})", flush=True)
         except Exception as exc:
             print(f"speech-to-text unavailable: {exc}", flush=True)

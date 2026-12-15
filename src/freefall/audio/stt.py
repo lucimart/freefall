@@ -131,6 +131,9 @@ class WhisperLocal:
         self.name = f"whisper:{self.model_name}"
         self.device = None
         self.last_ms = 0.0
+        # Comma-separated words to expect (audio.vocab): app names Whisper
+        # would otherwise mishear. Set by the caller before each utterance.
+        self.hotwords = ""
         self._model = None
         self._lock = None
 
@@ -167,8 +170,9 @@ class WhisperLocal:
         model = self.preload()
         t0 = time.perf_counter()
         audio = np.frombuffer(resample(pcm, rate, 16000), dtype=np.int16).astype(np.float32) / 32768.0
+        extra = {"hotwords": self.hotwords} if self.hotwords else {}
         segments, _ = model.transcribe(audio, language=self.language, beam_size=1, vad_filter=True,
-                                       condition_on_previous_text=False)
+                                       condition_on_previous_text=False, **extra)
         text = " ".join(s.text.strip() for s in segments).strip()
         self.last_ms = (time.perf_counter() - t0) * 1000
         return text
