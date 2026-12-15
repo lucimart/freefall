@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from copy import deepcopy
 from dataclasses import dataclass, field
 
@@ -11,6 +12,7 @@ from ..safety.killswitch import KillSwitch
 from ..types import Frame
 from .events import HeldState, OSEvent, plan_events, release_all
 from .mapping import Mapping
+from .open_win import open_name
 
 INPUT_VERBS = {"move", "click", "double", "drag", "scroll", "type", "press", "hold", "release", "wait"}
 
@@ -39,6 +41,12 @@ class Executor:
             res.error = "element commands need a client with an element table"
             return res
         if cmd.verb == "open" and self.live:
+            if sys.platform == "win32":
+                # The CLI opens apps and folders itself on Windows.
+                res.error = await asyncio.to_thread(open_name, cmd.args["text"])
+                res.posted_t = self.clock.now()
+                res.injected = res.error is None
+                return res
             # Opening apps and folders is done by the Freefall app client.
             res.error = "open needs the Freefall app client"
             return res
