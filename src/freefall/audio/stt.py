@@ -4,6 +4,7 @@
   groq:<model>        any OpenAI-compatible transcription endpoint via base_urls
   openai-compatible:<model>  a local or self-hosted server; the key is optional
   gemini:<model>      Google Gemini generateContent with inline WAV audio
+  whisper:<size>      faster-whisper on this machine, no key (the local-stt extra)
   fake:<text>         returns fixed text (tests)
 """
 from __future__ import annotations
@@ -115,6 +116,91 @@ class GeminiTranscription:
         return "".join(parts).strip()
 
 
+class WhisperLocal:
+    """faster-whisper on this machine: no key, audio never leaves it.
+
+    `whisper:<size>` (tiny, base, small, medium, large-v3-turbo, ...). Uses the
+    GPU when CUDA libraries are present, else the CPU with int8. The model
+    loads on first use (or preload()); FREEFALL_STT_LANGUAGE=es skips
+    language detection, which is unreliable on very short clips.
+    """
+
+    def __init__(self, model: str = "small", language: str | None = None):
+        self.model_name = model or "small"
+        self.language = language
+        self.name = f"whisper:{self.model_name}"
+        self.device = None
+        self.last_ms = 0.0
+        self._model = None
+        self._lock = None
+
+    def preload(self):
+        if self._model is not None:
+            return self._model
+        try:
+            from faster_whisper import WhisperModel
+        except ImportError as exc:
+            raise RuntimeError("local STT needs: pip install 'freefall[local-stt]'") from exc
+        _add_cuda_dll_dirs()
+        errors = []
+        for device, compute in (("cuda", "float16"), ("cpu", "int8")):
+            try:
+                model = WhisperModel(self.model_name, device=device, compute_type=compute)
+                # CUDA can load and still fail at the first encode (missing cuBLAS/cuDNN DLLs).
+                list(model.transcribe(_silence(16000), language="en")[0])
+                self._model, self.device = model, device
+                return model
+            except Exception as exc:  # noqa: BLE001 - try the next device
+                errors.append(f"{device}: {exc}")
+        raise RuntimeError("whisper could not start: " + "; ".join(errors))
+
+    async def transcribe(self, pcm: bytes, rate: int) -> str:
+        import asyncio
+
+        return await asyncio.to_thread(self._transcribe, pcm, rate)
+
+    def _transcribe(self, pcm: bytes, rate: int) -> str:
+        import numpy as np
+
+        from .sources import resample
+
+        model = self.preload()
+        t0 = time.perf_counter()
+        audio = np.frombuffer(resample(pcm, rate, 16000), dtype=np.int16).astype(np.float32) / 32768.0
+        segments, _ = model.transcribe(audio, language=self.language, beam_size=1, vad_filter=True,
+                                       condition_on_previous_text=False)
+        text = " ".join(s.text.strip() for s in segments).strip()
+        self.last_ms = (time.perf_counter() - t0) * 1000
+        return text
+
+
+def _add_cuda_dll_dirs() -> None:
+    """Windows: let CTranslate2 find cuBLAS/cuDNN from the nvidia-*-cu12 wheels
+    (the gpu-stt extra). They install DLLs under site-packages/nvidia/*/bin,
+    which is not on the DLL search path."""
+    import os
+    import sys
+
+    if sys.platform != "win32":
+        return
+    try:
+        import nvidia
+    except ImportError:
+        return
+    for root in getattr(nvidia, "__path__", []):
+        for sub in ("cublas", "cudnn", "cuda_nvrtc", "cuda_runtime"):
+            path = os.path.join(root, sub, "bin")
+            if os.path.isdir(path):
+                os.add_dll_directory(path)
+                os.environ["PATH"] = path + os.pathsep + os.environ.get("PATH", "")
+
+
+def _silence(n: int):
+    import numpy as np
+
+    return np.zeros(n, dtype=np.float32)
+
+
 class FakeSTT:
     def __init__(self, text: str = ""):
         self.text = text
@@ -138,4 +224,8 @@ def make_stt(spec: str, config: Config) -> STT:
         return OpenAITranscription(model, config.api_key(vendor), config.base_url(vendor), vendor)
     if vendor == "gemini":
         return GeminiTranscription(model, config.api_key("gemini"), config.base_url("gemini"))
+    if vendor in {"whisper", "local"}:
+        import os
+
+        return WhisperLocal(model or "small", os.environ.get("FREEFALL_STT_LANGUAGE") or None)
     raise ValueError(f"unknown STT {spec!r}")

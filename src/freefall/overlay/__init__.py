@@ -14,6 +14,7 @@ class NullOverlay:
     name = "none"
     error: str | None = None
     excluded_from_capture = False
+    confirming = False
 
     def state(self, state, text=None):
         pass

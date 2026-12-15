@@ -122,6 +122,7 @@ class WinOverlay:
         self.fps = fps
         self.error: str | None = None
         self.excluded_from_capture = False
+        self.confirming = False  # a confirmation is on screen: input answers it
         self._q: queue.SimpleQueue = queue.SimpleQueue()
         self._stop = threading.Event()
         self._ready = threading.Event()

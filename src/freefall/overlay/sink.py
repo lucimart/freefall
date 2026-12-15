@@ -97,9 +97,11 @@ def overlay_confirm(confirm, overlay, newest_frame):
             overlay.fly_to(point[0], point[1])
         overlay.state("paused")
         overlay.show_pill(f"{label_of(cmd) or cmd.raw} ({verdict.reason})")
+        overlay.confirming = True  # answering is not taking over
         try:
             return await confirm(cmd, verdict)
         finally:
+            overlay.confirming = False
             overlay.clear_pill()
             overlay.state("thinking")
 

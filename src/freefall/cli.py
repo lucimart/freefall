@@ -454,7 +454,9 @@ def cmd_doctor(args) -> int:
 
 
 # ------------------------------------------------------------------------- run
-async def _run_async(args, cfg: Config) -> int:
+async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confirm=None) -> int:
+    """One task. The tray app passes its own overlay (kept open after the run),
+    kill switch (so push to talk can stop the run) and confirmation dialog."""
     from .act.backend import make_input_backend
     from .act.executor import Executor
     from .brain import Brain, BrainConfig, Printer, timing_table
@@ -504,20 +506,23 @@ async def _run_async(args, cfg: Config) -> int:
         f"@{display.scale:g}x, <= {cfg.max_edge} px, {cfg.fps:g} fps max, change-gated")
     capturer.start()
 
-    killswitch = KillSwitch()
+    killswitch = killswitch or KillSwitch()
     exec_backend = make_input_backend(live)
     executor = Executor(exec_backend, clock, killswitch, live=live)
     from .overlay import NullOverlay, OverlayExecutor, make_overlay, overlay_confirm
 
-    overlay = make_overlay(enabled=not getattr(args, "no_overlay", False))
-    confirm = terminal_confirm
+    own_overlay = overlay is None
+    if own_overlay:
+        overlay = make_overlay(enabled=not getattr(args, "no_overlay", False))
+    base_confirm = confirm or terminal_confirm
+    confirm = base_confirm
     if overlay.error:
         out(f"overlay unavailable: {overlay.error}")
     elif not isinstance(overlay, NullOverlay):
         out("overlay on: the companion shows where Freefall acts"
             + ("" if overlay.excluded_from_capture else " (warning: it may appear in screenshots)"))
         executor = OverlayExecutor(executor, overlay, dry_run=not live)
-        confirm = overlay_confirm(terminal_confirm, overlay, ring.newest)
+        confirm = overlay_confirm(base_confirm, overlay, ring.newest)
     gate = SafetyGate(decider, threshold=cfg.risk_threshold, timeout_s=cfg.risk_timeout_s, mode=cfg.risk_check,
                       confirm=confirm, live=live,
                       confirmations=cfg.confirmations and not getattr(args, "no_confirm", False))
@@ -540,6 +545,8 @@ async def _run_async(args, cfg: Config) -> int:
 
         loop = asyncio.get_running_loop()
         def user_took_over(kind: str) -> None:
+            if getattr(overlay, "confirming", False):
+                return  # clicks and keys on the confirmation dialog are answers, not a takeover
             overlay.state("paused", "Paused: you have control")
             loop.call_soon_threadsafe(brain.interrupt, f"user {kind}")
 
@@ -557,7 +564,8 @@ async def _run_async(args, cfg: Config) -> int:
             out(f"warning: {monitor.error}; Esc x2 and user-input interruption are OFF")
             if live:
                 out("refusing --live without the input monitor")
-                overlay.close()
+                if own_overlay:
+                    overlay.close()
                 monitor.stop()
                 tasks.close()
                 tele.close()
@@ -591,10 +599,11 @@ async def _run_async(args, cfg: Config) -> int:
         result = await brain.run(task_text)
     except KeyboardInterrupt:
         killswitch.trigger("Ctrl+C")
-        overlay.close()
+        if own_overlay:
+            overlay.close()
         raise
     finally:
-        if result is None:
+        if result is None and own_overlay:
             overlay.close()
         executor.release_all()
         capturer.stop()
@@ -604,7 +613,7 @@ async def _run_async(args, cfg: Config) -> int:
             voice_task.cancel()
         await aclose_all()
 
-    _overlay_result(overlay, result)
+    _overlay_result(overlay, result, close=own_overlay)
     if result.status == "unverified":
         out(f"result: unverified after {result.turns} turn(s), {result.commands} command(s); "
             f"model claimed: {result.summary}")
@@ -625,7 +634,7 @@ async def _run_async(args, cfg: Config) -> int:
     return 0 if result.status in ok else 1
 
 
-def _overlay_result(overlay, result) -> None:
+def _overlay_result(overlay, result, close: bool = True) -> None:
     """Show how the run ended on the companion for a moment, then close it."""
     status, summary = result.status, (result.summary or "")[:160]
     if status == "done":
@@ -636,7 +645,8 @@ def _overlay_result(overlay, result) -> None:
         overlay.state("error", (result.error or status)[:160])
     else:
         overlay.state("idle", summary or None)
-    overlay.close(linger_s=2.2)
+    if close:
+        overlay.close(linger_s=2.2)
 
 
 async def _voice_start(args, cfg: Config, decider, brain, out):
@@ -852,6 +862,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Windows: hide the on-screen companion that shows where Freefall acts")
     r.set_defaults(func=cmd_run)
 
+    t = sub.add_parser("tray", help="Windows: tray app with push to talk (hold Ctrl+Space) and the companion")
+    common(t)
+    t.add_argument("--provider", help="vendor:model planner, e.g. deepseek:deepseek-flash")
+    t.add_argument("--decider", help="local | jev | structured:<provider> | ...")
+    t.add_argument("--stt", help="speech-to-text, default whisper:large-v3-turbo (local, no key)")
+    t.add_argument("--live", action="store_true", help="start in Live mode (switchable from the tray menu)")
+    t.set_defaults(func=cmd_tray)
+
     d = sub.add_parser("doctor", help="check permissions, keys and providers")
     common(d)
     d.add_argument("--ping", action="store_true", help="send a tiny request to each provider with a key")
@@ -973,6 +991,23 @@ def cmd_serve(args):
                   f"(check with: {check}), or pass --port.", file=sys.stderr)
             return 2
         raise
+    except KeyboardInterrupt:
+        return 0
+
+
+def cmd_tray(args) -> int:
+    if sys.platform != "win32":
+        print("freefall tray is Windows-only; on macOS use the Freefall app.", file=sys.stderr)
+        return 2
+    from .tray.app import TrayApp, open_log
+
+    log = open_log()
+    cfg = _config_from_args(args)
+    stt = args.stt or "whisper:large-v3-turbo"
+    print(f"freefall {__version__} tray, log: {log}", flush=True)
+    app = TrayApp(cfg.provider, cfg.decider, stt, live=bool(args.live))
+    try:
+        return asyncio.run(app.run())
     except KeyboardInterrupt:
         return 0
 
