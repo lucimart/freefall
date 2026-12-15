@@ -45,6 +45,52 @@ misses a click while the element table is empty or wrong for that app. If
 that is rare, 2b stays parked. If it matters (games, canvas apps), pick an
 option by privacy and VRAM.
 
+## 3. Verified plan, checked actions
+
+- Before the first action, the planner writes a short plan: each step with
+  the result it expects. Jev checks the plan against the request: missing
+  content, risky steps, a wrong app.
+- After each action (not each turn), a quick check that the expected effect
+  happened. Cheap checks first: the element table (the field now holds the
+  text, the dialog closed). Jev `step_done` only when the table cannot tell.
+- On a mismatch: one different attempt, then ask. A failure is caught one
+  action after it happens, not three turns later.
+
+## 4. Memory
+
+- Per-app procedures: after a successful run, store how it went ("Stremio:
+  search = the magnifier at the top, type, Enter"). The next run in that app
+  gets it as a hint, so fewer turns are spent finding the way.
+- User profile: names, chats, preferences, language. Written only from what
+  Lu says or confirms, never guessed.
+- Nightly consolidation, like sleep: a job reads the day's run logs, keeps
+  what worked, turns failures into "avoid this" notes, prunes the rest.
+- Encrypted with DPAPI like the history. Lu can list and delete entries.
+
+## 5. Continuous listening
+
+- A local wake word (openWakeWord) instead of holding the key; voice
+  activity detection ends the utterance.
+- Barge-in: speaking while it talks or acts stops it and listens.
+- Off by default, with a tray indicator while listening. Always-on needs a
+  non-Bluetooth mic: the buds' hands-free profile muffles all other audio.
+
+## Beyond phase 5
+
+- **Tools besides the screen.** App APIs instead of clicks where they exist
+  (Telegram, Spotify, files, the shell), behind a permission model stronger
+  than today's confirmations. Clicking stays the fallback.
+- **Maritere ↔ Freefall.** Maritere (OpenClaw on the NAS) hands PC tasks to
+  Freefall ("on the PC, open X"), and Freefall reports back on Telegram.
+- **Acting without taking the screen.** UI Automation patterns (Invoke,
+  SetValue) act on a window that is not in front, so Lu can keep working
+  while it runs.
+- **Learning from corrections.** "No, not that one" becomes a memory entry
+  for that app or contact.
+- **Measurement.** A fixed set of tasks replayed after each change (the
+  upstream bench) to count successes, turns and time, so improvements are
+  measured, not guessed.
+
 ## Open items
 
 - Stremio: clicks on the search bar did nothing after `fit_on_screen` moved
