@@ -28,7 +28,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $env:PYTHONIOENCODING = "utf-8"
-foreach ($name in "OPENROUTER_API_KEY", "TYPESAFE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREEFALL_TTS_VOICE_ES", "FREEFALL_TTS_VOICE_EN", "FREEFALL_MIC") {
+foreach ($name in "OPENROUTER_API_KEY", "TYPESAFE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "FREEFALL_TTS_VOICE_ES", "FREEFALL_TTS_VOICE_EN", "FREEFALL_MIC", "FREEFALL_DUMP_FRAMES") {
     if (-not [Environment]::GetEnvironmentVariable($name, "Process")) {
         $v = [Environment]::GetEnvironmentVariable($name, "User")
         if ($v) { [Environment]::SetEnvironmentVariable($name, $v, "Process") }

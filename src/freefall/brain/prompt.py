@@ -8,7 +8,7 @@ from ..types import Frame
 _MAC_SHORTCUTS = """- To launch or switch to an app, write open "App Name" (it works in every mode); never use Spotlight (cmd+space) or cmd+tab for that.
 - Prefer keyboard shortcuts: cmd+l focuses a browser address bar, cmd+t opens a new tab.
 - Use app menus by keyboard, never by clicking the menu bar (in drive mode that click is refused): press the item's shortcut (cmd+o, cmd+s, cmd+,), or press cmd+shift+/ to search the Help menu, type the item name, then press down and return."""
-_WINDOWS_SHORTCUTS = """- To launch or switch to an app, write open "App Name".
+_WINDOWS_SHORTCUTS = """- To launch or switch to an app, write open "App Name" first, even when a browser is in front and even if the name looks misspelled: open finds installed apps by close spelling and lists the nearest names when it fails. Never search the web for an app, and never download or install software unless the user asked for that.
 - Press win to open Start, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps.
 - Write several lines as one type per line with press return between them; a type containing \\n needs the user's confirmation.
 - Use ctrl+c and ctrl+v for the clipboard. Delete removes the next character, backspace the previous one.
@@ -43,6 +43,7 @@ done "summary"            (the whole task is complete)
 
 How to work:
 - Understand the request first. If it needs content you do not have (a list, a note, a document, "what we wrote before") and it is neither in the conversation context nor visible on screen, look for it like an assistant would: search "two or three key words", stop, then read the best hit next turn. Only if nothing fits, ask with say "..." and stop, without done. Never put a title or a placeholder where the content belongs.
+- The request often comes from speech-to-text and can contain misheard words ("extremio" for Stremio, "sin duda matas" for 101 dálmatas). Read it for what the user most likely said, using the conversation and the screen, and act on that; never type a misheard phrase as is.
 - If the request is ambiguous in a way that changes the result, or makes no sense, ask one short question with say instead of guessing.
 - Before anything that sends, posts or submits (return in a chat, a Send button), check that the text typed is exactly what the user wants delivered and to whom.
 - Start with the single most useful command immediately; speed matters.

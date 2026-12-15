@@ -68,3 +68,32 @@ def test_typing_the_same_text_twice_tells_the_planner_to_look_instead():
     contexts = [c["messages"][1].content for c in provider.calls]
     assert "typed '101 dalmatians'" not in contexts[1]
     assert "typed '101 dalmatians' 2 times" in contexts[2]
+
+def test_history_survives_a_restart_but_not_a_long_break(tmp_path):
+    from freefall.tray.app import HISTORY_MAX_AGE_S, load_history, save_history
+
+    p = tmp_path / "history.json"
+    entries = [("abre stremio y busca 101 dálmatas", "Listo", "101 dalmatians")]
+    save_history(p, entries, now=1000.0)
+    assert load_history(p, now=1000.0 + 60) == entries
+    assert load_history(p, now=1000.0 + HISTORY_MAX_AGE_S + 1) == []
+    p.write_text("not json", encoding="utf-8")
+    assert load_history(p) == []
+
+
+def test_frames_go_to_one_folder_per_run_and_old_runs_are_pruned(tmp_path, monkeypatch):
+    import os
+    import time as _time
+
+    from freefall.brain import loop
+
+    monkeypatch.setenv("FREEFALL_DUMP_FRAMES", str(tmp_path))
+    monkeypatch.setattr(loop, "DUMP_KEEP_RUNS", 2)
+    img = types.SimpleNamespace(jpeg=b"\xff\xd8x")
+    for i, s in enumerate(["run-a", "run-b", "run-c"]):
+        loop._dump_images(1, [img], s)
+        os.utime(tmp_path / s, (_time.time() - 100 + i, _time.time() - 100 + i))
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["run-b", "run-c"]
+    assert (tmp_path / "run-c" / "turn01-0.jpg").read_bytes() == b"\xff\xd8x"
+    loop._dump_images(1, [img], "../escape")
+    assert not (tmp_path.parent / "escape").exists()

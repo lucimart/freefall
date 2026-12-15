@@ -119,6 +119,39 @@ def _data_dir() -> Path:
     return Path(base) / "Freefall"
 
 
+HISTORY_FILE = "history.json"
+HISTORY_MAX_AGE_S = 30 * 60  # a restart in the middle of a conversation keeps it; an old one is gone
+HISTORY_KEEP = 6
+
+
+def load_history(path: Path, now: float | None = None) -> list[tuple[str, str, str]]:
+    """The recent conversation saved by the previous tray, if it is fresh."""
+    import json
+
+    now = time.time() if now is None else now
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if now - float(data["saved"]) > HISTORY_MAX_AGE_S:
+            return []
+        return [(str(a), str(b), str(c)) for a, b, c in data["entries"]][-HISTORY_KEEP:]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def save_history(path: Path, history: list, now: float | None = None) -> None:
+    import json
+
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"saved": time.time() if now is None else now,
+                                   "entries": [list(h) for h in history[-HISTORY_KEEP:]]},
+                                  ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
 class TrayApp:
     def __init__(self, provider: str, decider: str, stt: str, live: bool = False, tts: str | None = "piper"):
         self.provider, self.decider, self.stt_spec = provider, decider, stt
@@ -127,7 +160,9 @@ class TrayApp:
         self.speak = self.tts_spec != "off"
         self.speaker = None
         # Recent (request, reply, typed text): context for the planner and the narrator.
-        self.history: list[tuple[str, str, str]] = []
+        # Saved after each request, so a restart mid-conversation keeps it.
+        self.history_path = _data_dir() / HISTORY_FILE
+        self.history: list[tuple[str, str, str]] = load_history(self.history_path)
         self.loop: asyncio.AbstractEventLoop | None = None
         self.overlay = None
         self.tray = None
@@ -308,6 +343,7 @@ class TrayApp:
             print(f"=== task failed: {type(exc).__name__}: {exc}", flush=True)
             self.overlay.state("error", f"{type(exc).__name__}: {exc}"[:120])
         finally:
+            save_history(self.history_path, self.history)
             self._refresh_tray()
 
     # ------------------------------------------------------------ main

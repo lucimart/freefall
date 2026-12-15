@@ -119,17 +119,29 @@ class Printer:
         self.out.flush()
 
 
-def _dump_images(turn: int, images) -> None:
-    """Debug: FREEFALL_DUMP_FRAMES=<dir> saves what the planner sees each turn."""
+DUMP_KEEP_RUNS = 20
+
+
+def _dump_images(turn: int, images, session: str = "") -> None:
+    """Debug: FREEFALL_DUMP_FRAMES=<dir> saves what the planner sees each turn,
+    one folder per run (<dir>/<session>/turnNN-i.jpg). Only the newest
+    DUMP_KEEP_RUNS runs are kept: these are pictures of the user's screen."""
     import os
+    import shutil
     from pathlib import Path
 
     out = os.environ.get("FREEFALL_DUMP_FRAMES")
     if not out:
         return
     try:
-        d = Path(out)
-        d.mkdir(parents=True, exist_ok=True)
+        root = Path(out)
+        d = root / session if session and re.fullmatch(r"[\w.-]{1,64}", session) else root
+        if not d.exists():
+            d.mkdir(parents=True, exist_ok=True)
+            if d != root:
+                runs = sorted((p for p in root.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)
+                for old in runs[:-DUMP_KEEP_RUNS]:
+                    shutil.rmtree(old, ignore_errors=True)
         for i, img in enumerate(images):
             data = getattr(img, "jpeg", None)
             if data:
@@ -618,7 +630,7 @@ class Brain:
         )
         self._log("turn", turn=turn, frame_seq=frame.seq, frame_t=frame.t, request_t=request_t, context=context,
                   elements=len(table) if table else 0)
-        _dump_images(turn, images)
+        _dump_images(turn, images, getattr(self.telemetry, "session_id", "") or "")
 
         parser = LineParser(width=frame.width, height=frame.height, space=self.space, elements=table if table else None)
         queue: asyncio.Queue = asyncio.Queue()
