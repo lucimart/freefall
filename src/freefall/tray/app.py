@@ -126,6 +126,7 @@ class TrayApp:
         self.tts_spec = tts or "off"
         self.speak = self.tts_spec != "off"
         self.speaker = None
+        self.history: list[tuple[str, str]] = []  # recent (request, reply), context for the narrator
         self.loop: asyncio.AbstractEventLoop | None = None
         self.overlay = None
         self.tray = None
@@ -288,7 +289,8 @@ class TrayApp:
         print(f"\n=== task ({'LIVE' if self.live else 'dry-run'}): {text}", flush=True)
         try:
             code = await _run_async(args, cfg, overlay=self.overlay, killswitch=self.killswitch,
-                                    confirm=self._confirm, speaker=self.speaker if self.speak else None)
+                                    confirm=self._confirm, speaker=self.speaker if self.speak else None,
+                                    history=self.history)
             print(f"=== exit {code}", flush=True)
         except Exception as exc:
             print(f"=== task failed: {type(exc).__name__}: {exc}", flush=True)

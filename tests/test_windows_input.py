@@ -126,14 +126,30 @@ def test_key_events_use_virtual_keys_scan_codes_and_tags(backend):
         b.post(OSEvent("key_down", keycode=63, key="fn"))
 
 
+def test_text_is_pasted_unless_short_or_keys_mode(backend, monkeypatch):
+    from freefall.act.events import OSEvent
+
+    b, sent = backend
+    pasted = []
+    b._paste = lambda text: pasted.append(text) or True
+    monkeypatch.delenv("FREEFALL_TYPE", raising=False)
+    b.post(OSEvent("unicode", text="Lista de la compra"))
+    b.post(OSEvent("unicode", text="88"))  # short: keys, so app shortcuts still see characters
+    assert pasted == ["Lista de la compra"] and len(sent) == 2
+    monkeypatch.setenv("FREEFALL_TYPE", "keys")
+    b.post(OSEvent("unicode", text="hola"))
+    assert pasted == ["Lista de la compra"] and len(sent) == 6
+
+
 def test_unicode_types_utf16_code_units_without_layout(backend):
     from freefall.act import windows as W
     from freefall._win32 import OUR_TAG
     from freefall.act.events import OSEvent
 
     b, sent = backend
+    b._paste = lambda text: False  # clipboard busy with an image: falls back to keys
     b.post(OSEvent("unicode", text="a\U0001F600"))
-    inputs = sent[-1]
+    inputs = [i for batch in sent for i in batch]  # one batch per code unit, paced
     assert len(inputs) == 6
     assert [i.ki.wScan for i in inputs] == [0x61, 0x61, 0xD83D, 0xD83D, 0xDE00, 0xDE00]
     assert [i.ki.dwFlags for i in inputs] == [

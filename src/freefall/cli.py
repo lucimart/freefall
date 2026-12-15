@@ -454,9 +454,12 @@ def cmd_doctor(args) -> int:
 
 
 # ------------------------------------------------------------------------- run
-async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confirm=None, speaker=None) -> int:
+async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confirm=None, speaker=None,
+                     history: list | None = None) -> int:
     """One task. The tray app passes its own overlay (kept open after the run),
-    kill switch (so push to talk can stop the run) and confirmation dialog."""
+    kill switch (so push to talk can stop the run) and confirmation dialog, and
+    `history`, the recent (request, reply) pairs the narrator uses as context;
+    this run's pair is appended to it."""
     from .act.backend import make_input_backend
     from .act.executor import Executor
     from .brain import Brain, BrainConfig, Printer, timing_table
@@ -627,17 +630,25 @@ async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confir
 
     spanish = guess_language(task_text or "") == "es"
     failure = _failure_line(result, spanish)
-    _overlay_result(overlay, result, close=own_overlay, dry_run=not live, failure=failure)
-    if speaker is not None:
-        # Speak the outcome only when the model did not already say something.
-        if live and not getattr(executor, "spoke", False):
+    reply = None  # None: no narrator answer; "": nothing worth saying
+    if live and result.status != "stopped" and (speaker is not None or history is not None):
+        reply = await _narrate(cfg, result, task_text, getattr(brain, "said", []), history, ring.newest(), out)
+    _overlay_result(overlay, result, close=own_overlay, dry_run=not live, failure=failure, reply=reply)
+    if history is not None:
+        history.append((task_text, reply or failure or result.summary or ""))
+        del history[:-6]
+    if speaker is not None and live:
+        if reply:
+            speaker.say(reply)
+        elif reply is None and not getattr(executor, "spoke", False):
+            # No narrator: fall back to the run's own words.
             if result.status in ("done", "asked") and result.summary:
                 speaker.say(result.summary)
             elif result.status == "unverified" and result.summary:
-                # Acted, but the decider could not see the effect yet: say so instead of staying mute.
                 speaker.say(("Sin confirmar: " if spanish else "Not confirmed: ") + result.summary)
             elif failure and result.status != "stopped":  # a stop is the user's own doing
                 speaker.say(failure)
+    if speaker is not None:
         if own_speaker:
             await asyncio.to_thread(speaker.drain, 30.0)  # the CLI exits next: let the reply finish
             speaker.close()
@@ -661,6 +672,39 @@ async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confir
     return 0 if result.status in ok else 1
 
 
+async def _narrate(cfg, result, task_text, said, history, frame, out) -> str | None:
+    """Ask the narrator model for the spoken reply. None when it is off or fails."""
+    import os
+
+    from .narrate import RunStory, narrate
+    from .providers import get_provider
+    from .providers._http import aclose_all
+
+    spec = os.environ.get("FREEFALL_NARRATOR") or cfg.provider
+    if spec.lower() in ("off", "none", "0") or spec.startswith("fake"):
+        return None
+    skip = ("wait", "inspect", "note", "task", "done", "say")
+    story = RunStory(
+        request=task_text or "",
+        status=result.status,
+        summary=result.summary or "",
+        said=list(said or []),
+        actions=[t.command for t in result.timings if not t.command.split(" ", 1)[0] in skip],
+        error=result.error,
+        history=list(history or []),
+    )
+    t0 = time.perf_counter()
+    try:
+        reply = await narrate(get_provider(spec, cfg), story, frame)
+    except Exception as exc:  # a bad spec or missing key must not cost the user the reply
+        out(f"narrator unavailable: {exc}")
+        return None
+    finally:
+        await aclose_all()
+    out(f"narrator ({(time.perf_counter() - t0) * 1000:.0f} ms): {reply!r}")
+    return reply
+
+
 def _failure_line(result, spanish: bool) -> str | None:
     """A plain sentence for runs that ended without finishing, or None."""
     n = result.turns
@@ -674,9 +718,12 @@ def _failure_line(result, spanish: bool) -> str | None:
     return None
 
 
-def _overlay_result(overlay, result, close: bool = True, dry_run: bool = False, failure: str | None = None) -> None:
+def _overlay_result(overlay, result, close: bool = True, dry_run: bool = False, failure: str | None = None,
+                    reply: str | None = None) -> None:
     """Show how the run ended on the companion for a moment, then close it."""
-    status, summary = result.status, (result.summary or "")[:160]
+    status, summary = result.status, (reply or result.summary or "")[:160]
+    if reply:
+        failure = reply[:160]
     if dry_run and status in ("done", "unverified"):
         # The model writes "done" as if it acted; in dry-run nothing happened.
         status, summary = "idle", f"Dry-run, nothing was done. Plan: {summary}"[:160]

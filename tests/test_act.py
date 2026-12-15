@@ -1,4 +1,5 @@
 import asyncio
+import sys
 
 from freefall.act.events import HeldState, plan_events, release_all
 from freefall.act.executor import Executor
@@ -176,7 +177,8 @@ def test_hold_applies_flags_to_clicks_and_release_all():
 
 def test_type_chunks_and_scroll_direction():
     evs = plan('type "' + "x" * 45 + '"')
-    assert [len(e.text) for e in evs] == [20, 20, 5]
+    # Quartz takes 20 UTF-16 units per event; Windows posts the text whole.
+    assert [len(e.text) for e in evs] == ([45] if sys.platform == "win32" else [20, 20, 5])
     sc = plan("scroll 10 10 0 400")[1]
     assert sc.kind == "scroll" and sc.dy < 0  # positive DY = scroll down = negative wheel
     assert plan("scroll 10 10 0 -5")[1].dy == 1

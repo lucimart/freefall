@@ -6,6 +6,7 @@ tell agent input from real user input, like kCGEventSourceUserData on macOS.
 from __future__ import annotations
 
 import ctypes
+import os
 import time
 from ctypes import wintypes
 
@@ -32,6 +33,13 @@ KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
 
 WHEEL_DELTA = 120
+
+# `type` text this long or longer is pasted (see clipboard_win); shorter text
+# and FREEFALL_TYPE=keys go key by key, paced so WinUI apps keep up.
+PASTE_MIN_CHARS = 3
+PASTE_SETTLE_S = 0.2
+PASTE_CTRL_HOLD_S = 0.08
+KEY_GAP_S = 0.02
 
 SM_XVIRTUALSCREEN = 76
 SM_YVIRTUALSCREEN = 77
@@ -212,14 +220,44 @@ class WindowsBackend:
             self._dispatch(self._vk_inputs(vk, up=e.kind == "key_up"))
             return
         if e.kind == "unicode":
-            units = (e.text or "").encode("utf-16-le")
-            inputs = []
-            for i in range(0, len(units), 2):
-                code_unit = units[i] | (units[i + 1] << 8)
-                inputs.append(_key_input(scan=code_unit, flags=KEYEVENTF_UNICODE))
-                inputs.append(_key_input(scan=code_unit, flags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
-            self._dispatch(inputs)
-            if inputs:
-                time.sleep(0.004)
+            text = e.text or ""
+            if len(text) >= PASTE_MIN_CHARS and os.environ.get("FREEFALL_TYPE", "").lower() != "keys" \
+                    and self._paste(text):
+                return
+            self._type_keys(text, gap_s=KEY_GAP_S if len(text) > 1 else 0.0)
             return
         raise ValueError(f"unknown event kind {e.kind}")
+
+    def _type_keys(self, text: str, gap_s: float = 0.0) -> None:
+        units = text.encode("utf-16-le")
+        codes = [units[i] | (units[i + 1] << 8) for i in range(0, len(units), 2)]
+        for c in codes:
+            self._dispatch([_key_input(scan=c, flags=KEYEVENTF_UNICODE),
+                            _key_input(scan=c, flags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)])
+            if gap_s:
+                time.sleep(gap_s)
+        if codes:
+            time.sleep(0.004)
+
+    def _paste(self, text: str) -> bool:
+        """Type `text` by pasting it, then put the user's clipboard back.
+        False (nothing done) when the clipboard holds something we could not
+        restore, such as an image or copied files."""
+        from . import clipboard_win as cb
+
+        restorable, previous = cb.snapshot()
+        if not restorable or not cb.set_text(text):
+            return False
+        ours = cb.sequence()
+        ctrl, v = VK_NAMES["control"], VK_NAMES["v"]
+        # A busy WinUI app reads modifier state late: if ctrl is already up when
+        # it gets to the V, a plain "v" is typed. Keep ctrl down a moment.
+        self._dispatch(self._vk_inputs(ctrl, False))
+        time.sleep(0.02)
+        self._dispatch(self._vk_inputs(v, False) + self._vk_inputs(v, True))
+        time.sleep(PASTE_CTRL_HOLD_S)
+        self._dispatch(self._vk_inputs(ctrl, True))
+        time.sleep(PASTE_SETTLE_S)  # the app reads the clipboard while handling ctrl+v
+        if cb.sequence() == ours:  # nobody copied anything since: safe to restore
+            cb.set_text(previous)
+        return True

@@ -2,6 +2,7 @@
 what live mode would post."""
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field
 
 from ..commands import Command
@@ -119,8 +120,10 @@ def plan_events(cmd: Command, mapping: Mapping | None, held: HeldState) -> list[
     if v == "type":
         text = a["text"]
         evs = []
-        for i in range(0, len(text), TYPE_CHUNK):
-            evs.append(OSEvent("unicode", text=text[i : i + TYPE_CHUNK], flags=f))
+        # Quartz takes 20 UTF-16 units per event; Windows types (or pastes) it whole.
+        chunk = max(len(text), 1) if sys.platform == "win32" else TYPE_CHUNK
+        for i in range(0, len(text), chunk):
+            evs.append(OSEvent("unicode", text=text[i : i + chunk], flags=f))
         return evs
 
     if v == "press":
