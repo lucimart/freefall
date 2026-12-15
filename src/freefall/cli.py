@@ -511,7 +511,8 @@ async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confir
 
     killswitch = killswitch or KillSwitch()
     exec_backend = make_input_backend(live)
-    executor = Executor(exec_backend, clock, killswitch, live=live)
+    win_elements = sys.platform == "win32" and os.environ.get("FREEFALL_UIA_ELEMENTS", "1") != "0"
+    executor = Executor(exec_backend, clock, killswitch, live=live, local_elements=win_elements)
     from .overlay import NullOverlay, OverlayExecutor, make_overlay, overlay_confirm
 
     own_overlay = overlay is None
@@ -545,6 +546,7 @@ async def _run_async(args, cfg: Config, *, overlay=None, killswitch=None, confir
         telemetry=tele, tasks=tasks, killswitch=killswitch, printer=out, cursor=cursor_position,
         ax_chain=None if sys.platform == "win32" else element_chain,
         front=_front_reader() if sys.platform == "win32" else None,
+        elements=_win_elements() if win_elements else None,
         config=BrainConfig(max_turns=cfg.max_turns, max_seconds=cfg.max_seconds, max_tokens=cfg.max_tokens,
                            frames_per_turn=cfg.frames_per_turn, app_response_timeout_s=cfg.app_response_timeout_s,
                            coordinate_space=cfg.coordinate_space,
@@ -733,6 +735,15 @@ def _front_reader():
 
     use_focus = os.environ.get("FREEFALL_UIA_FOCUS", "1") != "0"
     return lambda with_focus=True: front_win.front_info(with_focus=with_focus and use_focus)
+
+
+def _win_elements():
+    """The element table source on Windows: UI Automation of the window in
+    front (act.elements_win). FREEFALL_UIA_ELEMENTS=0 turns it off."""
+    from .act import elements_win, front_win
+
+    return elements_win.WinElementSource(lambda with_focus=False: front_win.front_info(with_focus=False),
+                                         own_pid=os.getpid())
 
 
 def _failure_line(result, spanish: bool) -> str | None:

@@ -134,7 +134,7 @@ def _may_switch(cmd) -> bool:
     can alt+tab, win, enter (a dialog closes) and escape. Typing cannot."""
     if cmd.verb == "press":
         return any(k in _SWITCH_KEYS for k in cmd.args.get("keys") or [])
-    return cmd.verb in {"click", "double", "drag", "open", "point", "focus", "hold", "el_press", "el_focus"}
+    return cmd.verb in {"click", "double", "drag", "open", "point", "focus", "hold", "el_press", "el_focus", "el_type"}
 
 
 def _repeat_key(cmd) -> str | None:
@@ -697,7 +697,16 @@ class Brain:
         # The element table read for this frame (the client sends it just
         # after the frame); none when the client sends no tables or its newest
         # one is for another frame size.
-        self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
+        if self.elements is None or (self.cfg.dry_run and getattr(self.elements, "local", False)):
+            self.table = None  # a dry run reads nothing from the desktop
+        elif getattr(self.elements, "local", False):
+            # Read here (Windows UI Automation) for exactly this frame.
+            self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height, frame=frame)
+            if self.table is not None:
+                self.print(f"elements: {len(self.table)} from the window in front "
+                           f"({getattr(self.elements, 'last_ms', 0):.0f} ms)")
+        else:
+            self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height)
         table = self.table
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))

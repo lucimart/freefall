@@ -26,9 +26,31 @@ class ExecResult:
     error: str | None = None
 
 
+TEXT_ROLES = {"edit", "combobox", "document", "textfield", "textarea", "searchfield"}
+
+
+def element_events(cmd: Command, mapping: Mapping | None, held: HeldState) -> list[OSEvent]:
+    """press #N / type #N / focus #N as plain input: a click at the element's
+    centre (in the screenshot the table was read for), then the text."""
+    el = cmd.args["element"]
+    role = str(el.get("role") or "").lower()
+    if cmd.verb == "el_focus" and role not in TEXT_ROLES:
+        raise ValueError(f"focus #{cmd.args['el']} works on text fields here; use press #{cmd.args['el']}")
+    cx, cy = el["x"] + el["w"] // 2, el["y"] + el["h"] // 2
+    evs = plan_events(Command("click", {"x": cx, "y": cy}, f"click {cx} {cy}"), mapping, held)
+    if cmd.verb == "el_type":
+        evs.append(OSEvent("sleep", ms=120))  # let the field take focus before the text arrives
+        evs += plan_events(Command("type", {"text": cmd.args["text"]}, "type"), mapping, held)
+    return evs
+
+
 class Executor:
-    def __init__(self, backend, clock: SessionClock, killswitch: KillSwitch | None = None, live: bool = False):
+    def __init__(self, backend, clock: SessionClock, killswitch: KillSwitch | None = None, live: bool = False,
+                 local_elements: bool = False):
         self.backend = backend
+        # Element tables read by the brain itself (act.elements_win): element
+        # commands run here as a click at the element's centre.
+        self.local_elements = local_elements
         self.clock = clock
         self.killswitch = killswitch or KillSwitch()
         self.live = live
@@ -40,7 +62,7 @@ class Executor:
 
     async def execute(self, cmd: Command, frame: Frame | None) -> ExecResult:
         res = ExecResult(cmd)
-        if cmd.verb in ELEMENT_VERBS:
+        if cmd.verb in ELEMENT_VERBS and not self.local_elements:
             # Only a client that sent the element table can act on its ids.
             res.error = "element commands need a client with an element table"
             return res
@@ -57,12 +79,15 @@ class Executor:
             # Opening apps and folders is done by the Freefall app client.
             res.error = "open needs the Freefall app client"
             return res
-        if cmd.verb not in INPUT_VERBS:
+        if cmd.verb not in INPUT_VERBS and cmd.verb not in ELEMENT_VERBS:
             res.posted_t = self.clock.now()
             return res
         try:
             mapping = Mapping.for_frame(frame) if frame is not None else None
-            res.events = plan_events(cmd, mapping, deepcopy(self.held))
+            if cmd.verb in ELEMENT_VERBS:
+                res.events = element_events(cmd, mapping, deepcopy(self.held))
+            else:
+                res.events = plan_events(cmd, mapping, deepcopy(self.held))
         except Exception as exc:
             res.error = str(exc)
             return res
