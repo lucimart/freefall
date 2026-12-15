@@ -18,21 +18,73 @@ MIN_UTTERANCE_S = 0.35
 MAX_UTTERANCE_S = 30.0
 
 
+VIRTUAL_MICS = ("steam streaming", "virtual desktop", "vdvad", "sound mapper", "primary sound capture",
+                "stereo mix", "voicemeeter", "cable output", "nvidia broadcast")
+
+
+def pick_microphone(devices: list[dict], default_index: int | None, wanted: str | None = None) -> int | None:
+    """Index of the microphone to record from.
+
+    `wanted` (FREEFALL_MIC) is a name substring and wins. Otherwise the
+    Windows default, unless it is a virtual device that records silence
+    (Steam Streaming Microphone, Virtual Desktop Audio, ...): then the first
+    real input. None = let the audio library choose.
+    """
+    inputs = [(i, d) for i, d in enumerate(devices) if d.get("max_input_channels", 0) > 0]
+
+    def virtual(d):
+        name = d["name"].lower()
+        return any(v in name for v in VIRTUAL_MICS)
+
+    if wanted:
+        for i, d in inputs:
+            if wanted.lower() in d["name"].lower():
+                return i
+    if default_index is not None and default_index >= 0:
+        if not virtual(devices[default_index]):
+            return default_index
+        api = devices[default_index].get("hostapi")
+        same_api = [i for i, d in inputs if d.get("hostapi") == api and not virtual(d)]
+        if same_api:
+            return same_api[0]
+    real = [i for i, d in inputs if not virtual(d)]
+    return real[0] if real else None
+
+
 class Recorder:
     """Microphone to PCM16 mono while recording. `stream_factory` is for tests."""
 
     def __init__(self, rate: int = 16000, stream_factory=None):
         self.rate = rate
+        self.device_name = "test" if stream_factory else None
+        self._device = None
         self._chunks: list[bytes] = []
         self._stream = None
         self._started = 0.0
         self._factory = stream_factory or self._sounddevice_stream
 
+    def _resolve_device(self):
+        import sounddevice as sd
+
+        if self.device_name is None:
+            devices = [dict(d) for d in sd.query_devices()]
+            self._device = pick_microphone(devices, sd.default.device[0], os.environ.get("FREEFALL_MIC"))
+            self.device_name = devices[self._device]["name"] if self._device is not None else "system default"
+            print(f"microphone: {self.device_name}", flush=True)
+        return self._device
+
     def _sounddevice_stream(self, callback):
         import sounddevice as sd
 
-        return sd.RawInputStream(samplerate=self.rate, channels=1, dtype="int16",
-                                 blocksize=self.rate * 30 // 1000, callback=callback)
+        device = self._resolve_device()
+        try:
+            return sd.RawInputStream(samplerate=self.rate, channels=1, dtype="int16", device=device,
+                                     blocksize=self.rate * 30 // 1000, callback=callback)
+        except sd.PortAudioError:
+            # Some drivers refuse 16 kHz: record at the device's own rate (STT resamples).
+            self.rate = int(sd.query_devices(device, "input")["default_samplerate"])
+            return sd.RawInputStream(samplerate=self.rate, channels=1, dtype="int16", device=device,
+                                     blocksize=self.rate * 30 // 1000, callback=callback)
 
     @property
     def recording(self) -> bool:

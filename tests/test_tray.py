@@ -113,6 +113,24 @@ def test_push_to_talk_stops_the_running_task():
     assert ks.stopped and ks.reason == "push to talk"
 
 
+DEVICES = [
+    {"name": "Microsoft Sound Mapper - Input", "max_input_channels": 2, "hostapi": 0},
+    {"name": "Microphone (Steam Streaming Mic", "max_input_channels": 8, "hostapi": 0},
+    {"name": "Headset (OnePlus Buds 4)", "max_input_channels": 1, "hostapi": 0},
+    {"name": "Speakers", "max_input_channels": 0, "hostapi": 0},
+    {"name": "Microphone (Virtual Desktop Audio)", "max_input_channels": 1, "hostapi": 1},
+]
+
+
+def test_a_virtual_default_microphone_is_skipped_for_a_real_one():
+    from freefall.tray.app import pick_microphone
+
+    assert pick_microphone(DEVICES, 1) == 2
+    assert pick_microphone(DEVICES, 2) == 2
+    assert pick_microphone(DEVICES, 1, wanted="virtual desktop") == 4  # the user's choice wins
+    assert pick_microphone(DEVICES[:2], 1) is None
+
+
 def test_whisper_spec_builds_a_local_stt_without_loading_it():
     stt = make_stt("whisper:small", Config())
     assert stt.name == "whisper:small" and stt._model is None
