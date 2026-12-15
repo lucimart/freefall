@@ -194,7 +194,7 @@ def notepad_tabs() -> list[tuple[str, Path, str, str]]:
         if path and _lexically_allowed(path) is None:
             continue  # a tab of a file read would refuse (a key, .env, outside home...)
         title = f"Notepad tab of {Path(path).name}" if path else "unsaved Notepad tab"
-        out.append((f"notepad:{f.stem}", f, title, text))
+        out.append((f"notepad:{f.stem}", f, title, mask_secrets(text)))  # whole text, before snippets
     return out
 
 
@@ -281,7 +281,9 @@ def _read_text(p: Path) -> str:
         text = re.sub(r"(?is)<(script|style|head)\b.*?</\1>", " ", text)
         text = re.sub(r"<[^>]+>", " ", text)
         text = re.sub(r"[ \t]+", " ", re.sub(r"\n\s*\n+", "\n", text)).strip()
-    return text
+    # Masked here, on the whole text, before any snippet or truncation could
+    # cut a secret in two and let the half the pattern no longer sees through.
+    return mask_secrets(text)
 
 
 def _search(query: str) -> str:
@@ -326,10 +328,11 @@ def _read(ref: str) -> str:
 
 
 def search(query: str) -> str:
-    """Hits for `query`, with secret-looking values masked."""
+    """Hits for `query`. Texts are masked whole at the source (_read_text,
+    notepad_tabs); this second pass covers names and paths in the listing."""
     return mask_secrets(_search(query))
 
 
 def read(ref: str) -> str:
-    """The text of a hit, with secret-looking values masked."""
+    """The text of a hit, masked whole at the source, then again here."""
     return mask_secrets(_read(ref))

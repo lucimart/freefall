@@ -119,3 +119,18 @@ def test_docx_xml_is_read_with_a_bound(tmp_path, monkeypatch):
         z.writestr("word/document.xml", "<w:p>" + "a" * 5_000_000 + "</w:p>")
     assert p.stat().st_size < 100_000  # tiny on disk, 5 MB inflated
     assert len(at._read_text(p)) <= 64
+
+
+def test_a_secret_cut_by_the_snippet_window_is_still_masked(tmp_path, monkeypatch):
+    monkeypatch.setattr(at, "_home", lambda: tmp_path.resolve())
+    f = tmp_path / "keys.txt"
+    # The key block starts well before the snippet window around "compra".
+    f.write_text("-----BEGIN OPENSSH PRIVATE KEY-----\n" + "QUJD" * 60 + "\n-----END OPENSSH PRIVATE KEY-----\n"
+                 "lista de la compra\n")
+    monkeypatch.setattr(at, "windows_search", lambda q: [(f, "today")])
+    monkeypatch.setattr(at, "notepad_tabs", lambda: [])
+    out = at.search("compra")
+    assert "QUJD" not in out and "compra" in out
+    long = tmp_path / "long.txt"
+    long.write_text("x" * (at.MAX_READ_CHARS - 10) + " token: abcdefghijklmnop0123456789")
+    assert "abcdefghij" not in at.read(str(long))
